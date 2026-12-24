@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 790" width="100%" height="100%" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <defs>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.05"/>
+    </filter>
+    <linearGradient id="header-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="48%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="host-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+    <linearGradient id="kernel-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAF8FF"/>
+      <stop offset="100%" stop-color="#F3F0FF"/>
+    </linearGradient>
+    <linearGradient id="cloud-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="100%" stop-color="#FFF3E6"/>
+    </linearGradient>
+    <linearGradient id="exec-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F4FBF8"/>
+      <stop offset="100%" stop-color="#E6F6F0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Warm Editorial Canvas -->
+  <rect width="1440" height="790" rx="16" fill="#FAF9F5"/>
+  <rect x="0" y="0" width="1440" height="8" fill="url(#header-bar)"/>
+
+  <!-- Title Block -->
+  <text x="52" y="50" font-size="12" font-weight="700" letter-spacing="1.8" fill="#C2410C">ARCHITECTURE OVERVIEW  ·  BRAIN IN CLOUD, HANDS ON HOST</text>
+  <text x="52" y="88" font-size="27" font-weight="800" fill="#0F172A">dsh-agent-qoder-cloud-agents 系统分层与手脑分离总体架构</text>
+  <text x="52" y="118" font-size="14" fill="#475569">零源码 Fork 叠合 DeepSeek Harness 宿主  ·  云端 self_hosted 免容器编排  ·  100% 本机工具执行与原生插件生态直通</text>
+
+  <!-- Key Metrics Pill Bar -->
+  <g filter="url(#card-shadow)" font-size="12" font-weight="600">
+    <rect x="936" y="42" width="148" height="32" rx="16" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <circle cx="954" cy="58" r="4" fill="#1E3A8A"/>
+    <text x="966" y="62" fill="#0F172A">零源码 Fork 解耦</text>
+
+    <rect x="1096" y="42" width="144" height="32" rx="16" fill="#FFFFFF" stroke="#FDBA74"/>
+    <circle cx="1114" cy="58" r="4" fill="#C2410C"/>
+    <text x="1126" y="62" fill="#9A3412">零云端容器冷启</text>
+
+    <rect x="1252" y="42" width="136" height="32" rx="16" fill="#FFFFFF" stroke="#86EFAC"/>
+    <circle cx="1270" cy="58" r="4" fill="#0F766E"/>
+    <text x="1282" y="62" fill="#0F766E">100% 本机执行</text>
+  </g>
+
+  <!-- Host Core Frame -->
+  <rect x="36" y="144" width="908" height="614" rx="18" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="7,5"/>
+  <rect x="56" y="132" width="372" height="24" rx="12" fill="#0F172A"/>
+  <text x="242" y="148" font-size="11.5" font-weight="700" fill="#F8FAFC" text-anchor="middle">本机单进程 Cordis 宿主核（127.0.0.1 Web / 桌面端共享）</text>
+
+  <!-- ==================== ZONE 01: LOCAL HOST & UI ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="52" y="172" width="368" height="568" rx="14" fill="url(#host-grad)" stroke="#BFDBFE" stroke-width="1.4"/>
+  </g>
+  <rect x="74" y="192" width="38" height="22" rx="6" fill="#1E3A8A"/>
+  <text x="93" y="207" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">01</text>
+  <text x="122" y="209" font-size="17" font-weight="700" fill="#0F172A">本地交互与会话宿主层</text>
+  <text x="74" y="233" font-size="12" fill="#475569">复用 @deepseek-ai/dsh-base 与 Web / Desktop 前端壳</text>
+
+  <g filter="url(#card-shadow)">
+    <!-- Subcard 1.1 -->
+    <rect x="74" y="254" width="324" height="132" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <rect x="74" y="254" width="6" height="132" rx="3" fill="#1D4ED8"/>
+    <text x="94" y="282" font-size="15" font-weight="700" fill="#0F172A">双形态本地工作台 UI</text>
+    <text x="94" y="305" font-size="12" fill="#334155">• 本机 127.0.0.1 Web 工作台（qoder-web Profile）</text>
+    <text x="94" y="327" font-size="12" fill="#334155">• Mac / Windows 桌面客户端（.tgz 插件直接挂载）</text>
+    <text x="94" y="349" font-size="12" fill="#334155">• 原生 ui-tool 卡片 · ui-jobs 面板 · 模型选择器</text>
+    <text x="94" y="371" font-family="Menlo, monospace" font-size="10.5" font-weight="600" fill="#1D4ED8">@deepseek-ai/dsh-web-app · Desktop Shell</text>
+
+    <!-- Subcard 1.2 -->
+    <rect x="74" y="402" width="324" height="140" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <rect x="74" y="402" width="6" height="140" rx="3" fill="#2563EB"/>
+    <text x="94" y="430" font-size="15" font-weight="700" fill="#0F172A">dsh-session 本地事件账本与投影</text>
+    <text x="94" y="453" font-size="12" fill="#334155">• JSONL 本地持久化（TurnStart / StepStart / TurnEnd）</text>
+    <text x="94" y="475" font-size="12" fill="#334155">• 重启自动读取 remoteSessionId 续接云端会话</text>
+    <text x="94" y="497" font-size="12" fill="#334155">• 历史分叉（buildForkSeed）自动隔离新建远端会话</text>
+    <text x="94" y="522" font-family="Menlo, monospace" font-size="10.5" font-weight="600" fill="#1D4ED8">dsh-session-persistence-jsonl · Inbox</text>
+
+    <!-- Subcard 1.3 -->
+    <rect x="74" y="558" width="324" height="136" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <rect x="74" y="558" width="6" height="136" rx="3" fill="#3B82F6"/>
+    <text x="94" y="586" font-size="15" font-weight="700" fill="#0F172A">声明式 Bundle 装配（cordis.patch.yml）</text>
+    <text x="94" y="609" font-size="12" fill="#334155">• 按行 id 关停默认 agent-loop、本地 LLM 与压缩行</text>
+    <text x="94" y="631" font-size="12" fill="#334155">• 保留 ptc-runtime / subagent-fork 服务兼容全预设</text>
+    <text x="94" y="653" font-size="12" fill="#334155">• 默认激活 qoder-local（「Qoder 本地工作区」）预设</text>
+    <text x="94" y="676" font-family="Menlo, monospace" font-size="10.5" font-weight="600" fill="#1D4ED8">cordis.patch.yml · qoder-harness CLI</text>
+  </g>
+  <text x="236" y="720" font-size="12" font-weight="600" fill="#1E3A8A" text-anchor="middle">跟随上游 npm 版本平滑升级 · 无需维护私有分支</text>
+
+  <!-- Connector Zone 01 <-> Zone 02 -->
+  <line x1="422" y1="340" x2="478" y2="340" stroke="#4338CA" stroke-width="2.2"/>
+  <polygon points="476,334.5 486,340 476,345.5" fill="#4338CA"/>
+  <line x1="486" y1="472" x2="430" y2="472" stroke="#4338CA" stroke-width="2.2"/>
+  <polygon points="432,466.5 422,472 432,477.5" fill="#4338CA"/>
+  <rect x="427" y="388" width="54" height="36" rx="8" fill="#EEF2FF" stroke="#C7D2FE"/>
+  <text x="454" y="404" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#3730A3" text-anchor="middle">Session</text>
+  <text x="454" y="418" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#3730A3" text-anchor="middle">Events</text>
+
+  <!-- ==================== ZONE 02: KERNEL DRIVER ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="488" y="172" width="440" height="568" rx="14" fill="url(#kernel-grad)" stroke="#C4B5FD" stroke-width="1.4"/>
+  </g>
+  <rect x="510" y="192" width="38" height="22" rx="6" fill="#4F46E5"/>
+  <text x="529" y="207" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">02</text>
+  <text x="558" y="209" font-size="17" font-weight="700" fill="#0F172A">内核驱动与协议桥接层</text>
+  <text x="510" y="233" font-size="12.5" fill="#4338CA">dsh-agent-qoder-cloud-agents  ·  实现 AgentFactory 标准契约</text>
+
+  <g filter="url(#card-shadow)">
+    <!-- Subcard 2.1 -->
+    <rect x="510" y="254" width="396" height="132" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
+    <rect x="510" y="254" width="6" height="132" rx="3" fill="#4F46E5"/>
+    <text x="532" y="282" font-size="15" font-weight="700" fill="#0F172A">QoderCloudAgentLoop 内核状态机</text>
+    <text x="532" y="305" font-size="12.5" fill="#334155">• 通过 ctx.agents.setFactory 接管主会话与 subagent 子会话</text>
+    <text x="532" y="327" font-size="12.5" fill="#334155">• 完整派发 agent/pre-step · agent/request · turn-stopping</text>
+    <text x="532" y="349" font-size="12.5" fill="#334155">• 取消信号双向联动：本机 AbortController + 云端 cancel</text>
+    <text x="532" y="371" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#4F46E5">src/agent.ts · src/index.ts · src/inbox.ts</text>
+
+    <!-- Subcard 2.2 -->
+    <rect x="510" y="402" width="396" height="140" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
+    <rect x="510" y="402" width="6" height="140" rx="3" fill="#6D28D9"/>
+    <text x="532" y="430" font-size="15" font-weight="700" fill="#0F172A">ToolsBridge 双向编码与 SHA-256 指纹热更</text>
+    <text x="532" y="453" font-size="12.5" fill="#334155">• 将 ctx.tools 导出为云端 type: "custom" 客户端工具契约</text>
+    <text x="532" y="475" font-size="12.5" fill="#334155">• 16 个保留名（bash/read/...）与 mcp__* 自动透明映射 local__*</text>
+    <text x="532" y="497" font-size="12.5" fill="#334155">• 计算 (model, systemPrompt, customTools) 指纹步间按需热更</text>
+    <text x="532" y="522" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#6D28D9">src/tools-bridge.ts · src/runtime-context.ts</text>
+
+    <!-- Subcard 2.3 -->
+    <rect x="510" y="558" width="396" height="136" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
+    <rect x="510" y="558" width="6" height="136" rx="3" fill="#7C3AED"/>
+    <text x="532" y="586" font-size="15" font-weight="700" fill="#0F172A">EventProjector 流式对齐与模型目录</text>
+    <text x="532" y="609" font-size="12.5" fill="#334155">• 订阅 event_deltas 实时输出思考与正文流，终态自动去重</text>
+    <text x="532" y="631" font-size="12.5" fill="#334155">• 维护 lastSeenEventId 游标，SSE 闪断自动指数退避幂等续连</text>
+    <text x="532" y="653" font-size="12.5" fill="#334155">• 动态同步 /models 目录，内置离线回退与凭据多源自动发现</text>
+    <text x="532" y="676" font-family="Menlo, monospace" font-size="10.5" font-weight="600" fill="#7C3AED">event-projector.ts · client.ts · model-catalog.ts</text>
+  </g>
+  <text x="708" y="720" font-size="12" font-weight="600" fill="#4338CA" text-anchor="middle">协议完全收敛于单包 · 上层插件无感切换云端大脑</text>
+
+  <!-- Connector Zone 02 <-> Zone 03A (Cloud Brain) -->
+  <line x1="930" y1="292" x2="1014" y2="292" stroke="#C2410C" stroke-width="2.3"/>
+  <polygon points="1012,286.5 1022,292 1012,297.5" fill="#C2410C"/>
+  <line x1="1022" y1="358" x2="938" y2="358" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="6,4"/>
+  <polygon points="940,352.5 930,358 940,363.5" fill="#C2410C"/>
+  <rect x="942" y="306" width="68" height="38" rx="8" fill="#FFF7ED" stroke="#FDBA74"/>
+  <text x="976" y="322" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#9A3412" text-anchor="middle">REST +</text>
+  <text x="976" y="336" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#9A3412" text-anchor="middle">SSE 流</text>
+
+  <!-- Connector Zone 02 <-> Zone 03B (Local Hands) -->
+  <line x1="930" y1="564" x2="1014" y2="564" stroke="#0F766E" stroke-width="2.3"/>
+  <polygon points="1012,558.5 1022,564 1012,569.5" fill="#0F766E"/>
+  <line x1="1022" y1="630" x2="938" y2="630" stroke="#0F766E" stroke-width="2.3"/>
+  <polygon points="940,624.5 930,630 940,635.5" fill="#0F766E"/>
+  <rect x="942" y="578" width="68" height="38" rx="8" fill="#ECFDF5" stroke="#86EFAC"/>
+  <text x="976" y="594" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">本机 IPC</text>
+  <text x="976" y="608" font-family="Menlo, monospace" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">ctx.tools</text>
+
+  <!-- ==================== ZONE 03A: CLOUD BRAIN ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="1024" y="144" width="376" height="296" rx="14" fill="url(#cloud-grad)" stroke="#FDBA74" stroke-width="1.5"/>
+  </g>
+  <rect x="1046" y="164" width="46" height="22" rx="6" fill="#C2410C"/>
+  <text x="1069" y="179" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">03A</text>
+  <text x="1102" y="181" font-size="17" font-weight="700" fill="#0F172A">大脑 · Qoder Cloud Agents</text>
+  <text x="1046" y="204" font-size="12.5" fill="#9A3412">公有云/专有云控制面（HTTPS 出向连接，无需公网入站）</text>
+
+  <g filter="url(#card-shadow)">
+    <rect x="1046" y="220" width="332" height="92" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <rect x="1046" y="220" width="6" height="92" rx="3" fill="#C2410C"/>
+    <text x="1066" y="246" font-size="14.5" font-weight="700" fill="#0F172A">self_hosted 免容器环境 + 基座 Agent</text>
+    <text x="1066" y="268" font-size="12" fill="#334155">• agent_toolset_20260401: disabled（不拉起云端沙箱）</text>
+    <text x="1066" y="290" font-size="12" fill="#334155">• POST /sessions/{id} 接收本机热更的 system 与 tools</text>
+
+    <rect x="1046" y="324" width="332" height="96" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <rect x="1046" y="324" width="6" height="96" rx="3" fill="#EA580C"/>
+    <text x="1066" y="350" font-size="14.5" font-weight="700" fill="#0F172A">无状态模型推理与持久会话状态机</text>
+    <text x="1066" y="372" font-size="12" fill="#334155">• 多模型路由（auto / efficient / ultimate / 旗舰模型）</text>
+    <text x="1066" y="394" font-size="12" fill="#334155">• 遇到 custom_tool_use 自动挂起为 requires_action</text>
+  </g>
+
+  <!-- Separation Divider between Cloud Brain and Local Hands -->
+  <line x1="1024" y1="458" x2="1400" y2="458" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <rect x="1116" y="446" width="192" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="1212" y="462" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">手脑边界：源码与内网凭据不出本机</text>
+
+  <!-- ==================== ZONE 03B: LOCAL HANDS ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="1024" y="480" width="376" height="278" rx="14" fill="url(#exec-grad)" stroke="#86EFAC" stroke-width="1.5"/>
+  </g>
+  <rect x="1046" y="500" width="46" height="22" rx="6" fill="#0F766E"/>
+  <text x="1069" y="515" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">03B</text>
+  <text x="1102" y="517" font-size="17" font-weight="700" fill="#0F172A">双手 · 本机工作区直接执行面</text>
+  <text x="1046" y="540" font-size="12.5" fill="#0F766E">零容器文件同步延迟 · 100% 复用本机研发工具链与内网环境</text>
+
+  <g filter="url(#card-shadow)">
+    <rect x="1046" y="556" width="332" height="86" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
+    <rect x="1046" y="556" width="6" height="86" rx="3" fill="#0F766E"/>
+    <text x="1066" y="582" font-size="14.5" font-weight="700" fill="#0F172A">dsh 原生与社区插件执行栈</text>
+    <text x="1066" y="604" font-size="12" fill="#334155">• bash/pwsh · fs · ripgrep · jobs · plan-mode · /goal</text>
+    <text x="1066" y="626" font-size="12" fill="#334155">• dsh-sandbox-policy 越界拦截 + ui-approval 弹窗审批</text>
+
+    <rect x="1046" y="654" width="332" height="86" rx="10" fill="#0F172A"/>
+    <text x="1066" y="680" font-size="13.5" font-weight="700" fill="#FFFFFF">宿主机直连资产（零隧道代理）</text>
+    <g font-size="11.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">
+      <rect x="1066" y="694" width="94" height="30" rx="6" fill="#1E293B" stroke="#334155"/>
+      <text x="1113" y="713">本机 cwd / Git</text>
+
+      <rect x="1168" y="694" width="94" height="30" rx="6" fill="#1E293B" stroke="#334155"/>
+      <text x="1215" y="713">本地工具链</text>
+
+      <rect x="1270" y="694" width="92" height="30" rx="6" fill="#1E293B" stroke="#334155"/>
+      <text x="1316" y="713">stdio/内网 MCP</text>
+    </g>
+  </g>
+</svg>

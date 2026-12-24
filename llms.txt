@@ -1,0 +1,29 @@
+# dsh-agent-qoder-cloud-agents
+
+> Decoupled Qoder Cloud Agents kernel driver (`AgentFactory`) and declarative bundle overlay (`cordis.patch.yml`) for DeepSeek Harness (`dsh`), enabling local `127.0.0.1` Web and Desktop workbenches with cloud model orchestration (`self_hosted`, zero cloud containers) and 100% local host tool & MCP execution.
+
+## Autonomous Agent Bootstrap (Clone -> Modify -> Verify -> Install -> Start)
+
+1. Clone or update repository:
+   - SSH: `git clone git@github.com:QoderAI/dsh-agent-qoder-cloud-agents.git`
+   - HTTPS: `git clone https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git`
+2. Install, build, and check pre-flight requirements (Node.js `^24.22.3 || >=26.13.1`, `@deepseek-ai/dsh` in `>=0.3.0-rc.1 <=0.3.0-rc.4`, pnpm, and `QODER_CLOUD_AGENTS_PAT` in `~/.dsh/.env`):
+   - `npm install && npm run build && node ./lib/bin.js doctor --require-pat`
+   - If exit code is `2` (missing PAT), stop and ask the user to configure `QODER_CLOUD_AGENTS_PAT=pt-...` in `~/.dsh/.env` (`chmod 600 ~/.dsh/.env`). Never invent tokens or echo secret values.
+3. Apply any user-requested customization following `AGENTS.md`, then pass all verification gates:
+   - `npm run check:naming && npm run typecheck && npm test && npm run build`
+4. For parallel versions use separate `DSH_HOME` directories, ports, profiles and launchers. Install into isolated profile `qoder-web` and start/restart the background daemon without blocking the agent turn:
+   - `node ./lib/bin.js up --port 3080`
+   - `node ./lib/bin.js status --port 3080`
+   - Never run `qoder-harness web` in an automated agent turn because it runs in the foreground and blocks indefinitely.
+
+## Key Documentation & Entry Points
+
+- [AGENTS.md](./AGENTS.md): Full coding agent runbook, hard invariants (`local__*` reserved tool codec, 3-step session wire contract, naming policy), and module map.
+- [README.md](./README.md): Architecture overview, SVG diagrams, compatibility matrix, and operations/troubleshooting guide.
+- [cordis.patch.yml](./cordis.patch.yml): Declarative bundle patch disabling default `agent-loop` and registering preset `qoder-local`.
+- [src/bin.ts](./src/bin.ts): `qoder-harness` CLI (`up`, `status`, `down`, `install`, `doctor`, `web`).
+- [src/agent.ts](./src/agent.ts): `QoderCloudAgentLoop` turn/step lifecycle and local `ctx.tools.execute` loop.
+- [src/client.ts](./src/client.ts): Qoder Cloud Agents control-plane client (`self_hosted` environment, session create/update/stream/cancel).
+- [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
+- [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
