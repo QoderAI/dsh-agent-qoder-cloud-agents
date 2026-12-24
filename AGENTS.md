@@ -97,6 +97,6 @@ node ./lib/bin.js status --port 3080
 | `src/remote-delivery.ts` | Durable remote session bindings, pending tool results and receipt reconciliation |
 | `src/model-catalog.ts` | Remote `/models` catalog sync + offline fallback model entries |
 | `src/bin.ts` | `qoder-harness` CLI (`up`, `status`, `down`, `web`, `install`, `doctor`) |
-| `locale/zh-CN.json`, `locale/en-US.json` | Provider display strings for Web & Desktop UI |
+| `locale/zh.json`, `locale/en.json` | Plugin metadata display strings for Web & Desktop UI |
 | `docs/images/*.svg` | Editorial SVG architecture and sequence diagrams referenced by `README.md` |
 | `tests/*.test.ts` | Unit tests for codec/projector/CLI and real Cordis + `dsh --dump-config` integration tests |

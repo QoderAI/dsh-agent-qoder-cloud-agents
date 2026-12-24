@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Qoder Cloud Agents 内核驱动",
+    "description": "使用 Qoder Cloud Agents 驱动本地 DeepSeek Harness Web 与桌面工作区，完整保留本地工具执行与原生插件生态。"
+  }
+}

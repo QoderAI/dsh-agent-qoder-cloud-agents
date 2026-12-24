@@ -1,4 +1,0 @@
-{
-  "title": "Qoder Cloud Agents Kernel Driver",
-  "description": "Replaces the local agent loop with Qoder Cloud Agents while keeping all native DeepSeek Harness tools and plugins running locally."
-}
