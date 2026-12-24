@@ -1,10 +1,14 @@
 {
-  "name": "dsh-agent-qoder-cloud-agents",
+  "name": "@qoder-ai/dsh-agent-qoder-cloud-agents",
   "description": "Qoder Cloud Agents kernel driver and local Web/Desktop bundle for DeepSeek Harness",
+  "homepage": "https://github.com/QoderAI/dsh-agent-qoder-cloud-agents#readme",
   "version": "0.2.1",
   "repository": {
     "type": "git",
-    "url": "https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git"
+    "url": "git+https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git"
+  },
+  "bugs": {
+    "url": "https://github.com/QoderAI/dsh-agent-qoder-cloud-agents/issues"
   },
   "type": "module",
   "bin": {
@@ -121,5 +125,9 @@
     "tsdown": "^0.15.0",
     "typescript": "^5.9.0",
     "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

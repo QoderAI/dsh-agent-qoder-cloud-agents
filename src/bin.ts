@@ -228,7 +228,7 @@ function runInstall(rawArgs: readonly string[], ctx: ResolvedCliContext): number
     }
   }
 
-  ctx.stdout.write(`Packing and installing dsh-agent-qoder-cloud-agents into profile "${profile}"...\n`)
+  ctx.stdout.write(`Packing and installing @qoder-ai/dsh-agent-qoder-cloud-agents into profile "${profile}"...\n`)
   const packRes = spawnSync(ctx.npmBin, ['pack', '--quiet'], {
     cwd: ctx.packageRoot,
     env: ctx.env,
@@ -247,8 +247,13 @@ function runInstall(rawArgs: readonly string[], ctx: ResolvedCliContext): number
   rmSync(packedTgzPath, { force: true })
 
   const profilePkgJson = join(profileDir, 'package.json')
-  if (existsSync(profilePkgJson) && readFileSync(profilePkgJson, 'utf8').includes('"dsh-agent-qoder-cloud-agents"')) {
-    runDsh(ctx, ['plugin', '--profile', profile, 'remove', 'dsh-agent-qoder-cloud-agents'], 'pipe')
+  if (existsSync(profilePkgJson)) {
+    const profilePkgText = readFileSync(profilePkgJson, 'utf8')
+    for (const pkgName of ['@qoder-ai/dsh-agent-qoder-cloud-agents', 'dsh-agent-qoder-cloud-agents']) {
+      if (profilePkgText.includes(`"${pkgName}"`)) {
+        runDsh(ctx, ['plugin', '--profile', profile, 'remove', pkgName], 'pipe')
+      }
+    }
   }
 
   const addRes = runDsh(ctx, ['plugin', '--profile', profile, 'add', '--force', stableTgzPath], 'inherit')

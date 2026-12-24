@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { load } from 'js-yaml'
+import satisfies from 'semver/functions/satisfies.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -1704,7 +1705,14 @@ describe('QoderCloudAgentLoop full Cordis integration', () => {
     }
   })
 
-  it('composes cleanly with the installed dsh CLI web profile via --patch', () => {
+  const supportedDshRange = (JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  ) as { engines: { dsh: string } }).engines.dsh
+  const installedDsh = spawnSync('dsh', ['--version'], { encoding: 'utf8' })
+  const hasCompatibleDshCli = installedDsh.status === 0
+    && satisfies(installedDsh.stdout.trim(), supportedDshRange, { includePrerelease: true })
+
+  it.runIf(hasCompatibleDshCli)('composes cleanly with the installed dsh CLI web profile via --patch', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-qoder-profile-'))
     tempDirs.push(home)
     const patchPath = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))

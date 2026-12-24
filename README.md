@@ -211,7 +211,7 @@ npx qoder-harness web --port 3080
 
 ### 3. Mac / Windows 桌面客户端安装
 
-1. 在仓库根目录执行 `npm pack`，生成 `dsh-agent-qoder-cloud-agents-<version>.tgz`；
+1. 在仓库根目录执行 `npm pack`，生成 `qoder-ai-dsh-agent-qoder-cloud-agents-<version>.tgz`（或从 npm 下载 `@qoder-ai/dsh-agent-qoder-cloud-agents`）；
 2. 打开 DeepSeek Harness 桌面客户端，进入侧边栏 **「插件」→「安装插件」**，填入该 `.tgz` 文件的本机绝对路径；
 3. 重启桌面客户端后点击「新会话」，默认即选中 **「Qoder 本地工作区」**（`qoder-local`）预设。
 

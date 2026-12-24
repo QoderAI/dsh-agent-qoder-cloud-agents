@@ -60,6 +60,6 @@ const browser = globalThis as typeof globalThis & {
   __ModuleLoader__: { load(entry: { id: string; factory: typeof factory }): void }
 }
 browser.__ModuleLoader__.load({
-  id: 'dsh-agent-qoder-cloud-agents',
+  id: '@qoder-ai/dsh-agent-qoder-cloud-agents',
   factory,
 })

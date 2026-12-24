@@ -63,7 +63,7 @@ if (args[0] === 'plugin') {
   fs.mkdirSync(dir, { recursive: true })
   const pkgFile = path.join(dir, 'package.json')
   if (args.includes('add')) {
-    fs.writeFileSync(pkgFile, JSON.stringify({ dependencies: { 'dsh-agent-qoder-cloud-agents': 'file:plugin.tgz' } }), 'utf8')
+    fs.writeFileSync(pkgFile, JSON.stringify({ dependencies: { '@qoder-ai/dsh-agent-qoder-cloud-agents': 'file:plugin.tgz' } }), 'utf8')
   }
   process.exit(0)
 }
@@ -94,7 +94,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const args = process.argv.slice(2)
 if (args[0] === 'pack') {
-  const name = 'dsh-agent-qoder-cloud-agents-0.1.3.tgz'
+  const name = 'qoder-ai-dsh-agent-qoder-cloud-agents-0.2.1.tgz'
   fs.writeFileSync(path.join(process.cwd(), name), 'fake-tarball', 'utf8')
   process.stdout.write(name + '\\n')
   process.exit(0)
