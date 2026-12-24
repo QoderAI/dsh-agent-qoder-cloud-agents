@@ -8,6 +8,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import {
   LlmAdapter,
   LlmError,
@@ -28,7 +29,13 @@ import {
   QODER_CLOUD_AGENTS_PROVIDER,
   QODER_CLOUD_AGENTS_PROVIDER_NAME,
 } from './constants.ts'
-import { automaticModel, QoderCloudAgentsError, sendWithStream, type QoderCloudAgentsTransport } from './client.ts'
+import {
+  automaticModel,
+  matchCatalogModel,
+  QoderCloudAgentsError,
+  sendWithStream,
+  type QoderCloudAgentsTransport,
+} from './client.ts'
 import { projectRemoteStepStream } from './event-projector.ts'
 import { fingerprintSessionAgentState, toCustomTools } from './tools-bridge.ts'
 import { imageTarget, ManagedContent } from './managed-content.ts'
@@ -60,6 +67,12 @@ const AUTO_MODEL_ENTRY: LlmModelInfo = {
 }
 
 type CatalogEntry = LlmResolvedModelInfo & { priceFactor?: number }
+
+interface LoadedCatalog {
+  readonly entries: Map<string, CatalogEntry>
+  readonly remoteModels: readonly ModelInfo[]
+  readonly remoteLoaded: boolean
+}
 
 function mapCatalogModel(item: ModelInfo & { is_vl?: boolean }): CatalogEntry {
   // Managed /models exposes is_vl even though SDK 0.15 declares only the nested capability.
@@ -95,7 +108,7 @@ function mapCatalogModel(item: ModelInfo & { is_vl?: boolean }): CatalogEntry {
 }
 
 export class QoderCloudModelCatalogAdapter extends LlmAdapter {
-  private catalog?: { controller: AbortController; models: Promise<Map<string, CatalogEntry>> }
+  private catalog?: { controller: AbortController; models: Promise<LoadedCatalog> }
 
   constructor(
     private readonly resolveClient: (signal?: AbortSignal) => Promise<QoderCloudAgentsTransport>,
@@ -123,7 +136,7 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
     previous?.controller.abort()
   }
 
-  private async ensureCatalog(signal?: AbortSignal): Promise<Map<string, CatalogEntry>> {
+  private async ensureCatalog(signal?: AbortSignal): Promise<LoadedCatalog> {
     signal?.throwIfAborted()
     if (!this.catalog) {
       const controller = new AbortController()
@@ -141,9 +154,9 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
     }
   }
 
-  private async loadCatalog(signal: AbortSignal): Promise<Map<string, CatalogEntry>> {
-    const map = new Map<string, CatalogEntry>()
-    map.set(DEFAULT_MODEL_ID, {
+  private async loadCatalog(signal: AbortSignal): Promise<LoadedCatalog> {
+    const entries = new Map<string, CatalogEntry>()
+    entries.set(DEFAULT_MODEL_ID, {
       ...AUTO_MODEL_ENTRY,
       context: { contextWindow: this.defaultContextWindow },
     })
@@ -154,29 +167,64 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
       const remoteModels = await client.listModels(signal)
       signal.throwIfAborted()
       for (const item of remoteModels) {
-        map.set(item.id, mapCatalogModel(item))
+        entries.set(item.id, mapCatalogModel(item))
       }
       const selected = automaticModel(remoteModels)
       if (selected && selected.id !== DEFAULT_MODEL_ID) {
-        map.set(DEFAULT_MODEL_ID, {
+        entries.set(DEFAULT_MODEL_ID, {
           ...mapCatalogModel(selected),
           id: DEFAULT_MODEL_ID,
           name: `Auto · ${selected.display_name || selected.id}`,
         })
-      } else if (!selected && remoteModels.length) map.delete(DEFAULT_MODEL_ID)
+      } else if (!selected && remoteModels.length) entries.delete(DEFAULT_MODEL_ID)
+      return { entries, remoteModels, remoteLoaded: true }
     } catch {
       if (signal.aborted) return this.ensureCatalog()
       // Keep the fallback available before PAT configuration completes, but retry on the next lookup.
       this.catalog = undefined
+      return { entries, remoteModels: [], remoteLoaded: false }
     }
-    return map
+  }
+
+  /**
+   * Reconcile a persisted or configured Qoder selection against the account's live `/models`
+   * catalog so stale, cross-plugin (e.g. `agent`), or disabled model IDs fall back cleanly
+   * instead of failing on `POST /agents` or `POST /sessions/{id}`.
+   */
+  async reconcileSelection(
+    selection: Readonly<ModelSelection>,
+    signal?: AbortSignal,
+  ): Promise<ModelSelection> {
+    if (selection.provider !== QODER_CLOUD_AGENTS_PROVIDER) return selection
+    const { entries, remoteModels, remoteLoaded } = await this.ensureCatalog(signal)
+    if (!remoteLoaded || remoteModels.length === 0) return selection
+    if (entries.has(selection.model)) return selection
+
+    const matched = matchCatalogModel(remoteModels, selection.model)
+    const targetId = matched?.id
+      ?? (entries.has(DEFAULT_MODEL_ID) ? DEFAULT_MODEL_ID : automaticModel(remoteModels)?.id)
+    if (!targetId) return selection
+
+    const targetEntry = entries.get(targetId)
+    const keepEffort = selection.reasoningEffort !== undefined
+      && targetEntry?.reasoning?.efforts.some(e => e.id === selection.reasoningEffort) === true
+    if (matched === undefined) {
+      this.ctx?.logger.warn(
+        `Qoder model "${selection.model}" is not available for this account; falling back to "${targetId}".`,
+      )
+    }
+    return {
+      provider: selection.provider,
+      model: targetId,
+      ...(keepEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
+    }
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     if (provider !== QODER_CLOUD_AGENTS_PROVIDER) return []
-    const catalog = await this.ensureCatalog()
+    const { entries } = await this.ensureCatalog()
     // The composer and /model share this display name. Only the composer renders badges.
-    return [...catalog.values()].map(({ provider: p, id, name, priceFactor, description, inputModalities, badge }) => ({
+    return [...entries.values()].map(({ provider: p, id, name, priceFactor, description, inputModalities, badge }) => ({
       provider: p,
       id,
       name: priceFactor === undefined ? name : `${name} · ${priceFactor}×`,
@@ -191,8 +239,8 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
     model: string,
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
-    const catalog = await this.ensureCatalog(signal)
-    const hit = catalog.get(model)
+    const { entries } = await this.ensureCatalog(signal)
+    const hit = entries.get(model)
     if (hit !== undefined) {
       const { priceFactor: _priceFactor, ...info } = hit
       return { ...info, provider }
@@ -233,15 +281,22 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
           userParts.push(...msg.content)
         }
       }
+      const reconciled = await this.reconcileSelection({
+        provider: options.provider,
+        model: options.model || DEFAULT_MODEL_ID,
+        ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort }),
+      }, abort.signal)
+      const effectiveModel = reconciled.model || DEFAULT_MODEL_ID
+      const effectiveEffort = reconciled.reasoningEffort === undefined ? undefined : String(reconciled.reasoningEffort)
       const systemPrompt = systemParts.join('\n\n')
       const customTools = toCustomTools(options.tools ?? [])
       const vision = userParts.some(block => block.type === 'image')
-        && (await this.resolveModel(options.provider, options.model, abort.signal)).inputModalities?.includes('image') === true
+        && (await this.resolveModel(options.provider, effectiveModel, abort.signal)).inputModalities?.includes('image') === true
       const content = await new ManagedContent(this.ctx, client, abort.signal, { vision, workspace: false }).encode(userParts)
       if (!content.length) content.push({ type: 'text', text: 'Continue.' })
       const created = await client.createKernelSession({
-        model: options.model || DEFAULT_MODEL_ID,
-        ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: String(options.reasoningEffort) }),
+        model: effectiveModel,
+        ...(effectiveEffort === undefined ? {} : { reasoningEffort: effectiveEffort }),
         systemPrompt,
         customTools,
         metadata: {
@@ -260,8 +315,8 @@ export class QoderCloudModelCatalogAdapter extends LlmAdapter {
         remoteSessionId: created.id,
         initialLastEventId: undefined,
         syncedAgentFingerprint: fingerprintSessionAgentState({
-          model: options.model || DEFAULT_MODEL_ID,
-          ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: String(options.reasoningEffort) }),
+          model: effectiveModel,
+          ...(effectiveEffort === undefined ? {} : { reasoningEffort: effectiveEffort }),
           systemPrompt,
           customTools,
         }),

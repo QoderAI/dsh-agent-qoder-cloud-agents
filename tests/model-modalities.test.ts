@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { ManagedAgentsSession } from 'qoder-cloud-agents-sdk/managed'
 import { QoderCloudAgentsClient, type SessionEvent } from '../src/client.ts'
 import { QODER_CLOUD_AGENTS_PROVIDER as provider } from '../src/constants.ts'
@@ -184,5 +185,46 @@ describe('Qoder model input modalities', () => {
     const adapter = new QoderCloudModelCatalogAdapter(async () => { throw new Error('Offline') })
     expect(await adapter.listModels(provider)).toMatchObject([{ id: 'auto', inputModalities: ['text'] }])
     expect((await adapter.resolveModel(provider, 'unknown')).inputModalities).toEqual(['text'])
+  })
+
+  it('reconciles stale or cross-plugin selections and preserves Auto on multi-model enterprise catalogs', async () => {
+    const adapter = catalog([
+      { id: 'mode-pro', display_name: '高级（Pro）', price_factor: 2, is_vl: true, efforts: ['low', 'medium'] },
+      { id: 'mode-ultra', display_name: '旗舰（Ultra）', price_factor: 8, is_vl: true, efforts: ['high'] },
+    ])
+    const listed = await adapter.listModels(provider)
+    expect(listed.map(m => [m.id, m.name])).toEqual([
+      ['auto', 'Auto · 高级（Pro） · 2×'],
+      ['mode-pro', '高级（Pro） · 2×'],
+      ['mode-ultra', '旗舰（Ultra） · 8×'],
+    ])
+
+    // Cross-plugin `agent` or unavailable `ultimate` reconciles to `auto`, dropping unsupported effort.
+    await expect(adapter.reconcileSelection({
+      provider,
+      model: 'agent',
+      reasoningEffort: ReasoningEffortId('xhigh'),
+    })).resolves.toEqual({ provider, model: 'auto' })
+
+    await expect(adapter.reconcileSelection({
+      provider,
+      model: 'ultimate',
+      reasoningEffort: ReasoningEffortId('medium'),
+    })).resolves.toEqual({
+      provider,
+      model: 'auto',
+      reasoningEffort: ReasoningEffortId('medium'),
+    })
+
+    // Display-name match resolves to canonical catalog ID.
+    await expect(adapter.reconcileSelection({
+      provider,
+      model: '旗舰（Ultra）',
+      reasoningEffort: ReasoningEffortId('high'),
+    })).resolves.toEqual({
+      provider,
+      model: 'mode-ultra',
+      reasoningEffort: ReasoningEffortId('high'),
+    })
   })
 })

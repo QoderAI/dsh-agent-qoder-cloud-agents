@@ -1660,6 +1660,50 @@ describe('QoderCloudAgentLoop full Cordis integration', () => {
     }
   })
 
+  it('reconciles a stale or cross-plugin saved Qoder model selection to an available catalog model before dispatch', async () => {
+    const { ctx, transport } = await createRoutingHarness()
+    try {
+      ctx.provide('agentDefaultModel', {
+        currentSelection: () => ({
+          provider: QODER_CLOUD_AGENTS_PROVIDER,
+          model: 'agent',
+          reasoningEffort: brandString<NonNullable<GenerateOptions['reasoningEffort']>>('xhigh'),
+        }),
+      })
+      const handle = await ctx.agents.create({
+        sessionId: brandString<SessionId>('stale-qoder-model'),
+        meta: { agentPreset: 'qoder-local' },
+      })
+      handle.agent.model.select({
+        provider: QODER_CLOUD_AGENTS_PROVIDER,
+        model: 'ultimate',
+        reasoningEffort: brandString<NonNullable<GenerateOptions['reasoningEffort']>>('xhigh'),
+      })
+      transport.enqueueReply('reconciled-reply', 'Recovered with available model.')
+      handle.agent.followup(userInput('Run with reconciled model'))
+      await handle.agent.whenIdle()
+
+      expect(handle.agent.model.current()).toEqual({
+        provider: QODER_CLOUD_AGENTS_PROVIDER,
+        model: 'auto',
+      })
+      expect(handle.agent.session.requestHeader()?.config).toMatchObject({
+        provider: QODER_CLOUD_AGENTS_PROVIDER,
+        model: 'auto',
+        reasoningEffort: 'medium',
+      })
+      expect(transport.createdSessions).toHaveLength(1)
+      expect(transport.createdSessions[0]!.input.model).toBe('auto')
+      expect(handle.agent.session.deriveMessages().at(-1)).toMatchObject({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Recovered with available model.' }],
+      })
+      await handle.dispose()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('composes cleanly with the installed dsh CLI web profile via --patch', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-qoder-profile-'))
     tempDirs.push(home)

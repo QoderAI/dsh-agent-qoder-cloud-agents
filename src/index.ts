@@ -69,6 +69,9 @@ export {
   QODER_CLOUD_AGENTS_PROVIDER_NAME,
 } from './constants.ts'
 export {
+  automaticModel,
+  matchCatalogModel,
+  orderedCatalogModels,
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
   type CreateKernelSessionInput,
@@ -673,6 +676,8 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
         // Live events already go to the backend. SessionData.flush is pre-publication only.
         flush: async () => { await loopCtx.get('sessionPersistence')?.flush() },
         resolveClient: (sig?: AbortSignal) => this.resolveClient(sig),
+        reconcileModel: (sel: Readonly<ModelSelection>, sig?: AbortSignal) =>
+          this.catalogAdapter.reconcileSelection(sel, sig),
         maxParallelToolCalls: () => readVolatileNumber(this.config.maxParallelToolCalls),
       }
       unfollowOwner = ownerCtx.effect(function* () {
