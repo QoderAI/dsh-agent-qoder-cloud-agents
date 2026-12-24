@@ -1,4 +1,4 @@
-# Bundle patch for `dsh-agent-qoder-cloud-agents`.
+# Bundle patch for `@qoder-ai/dsh-agent-qoder-cloud-agents`.
 # The plugin registers one Agent factory for both Qoder and native DSH presets.
 # Keep the account service and both DeepSeek adapters as defined by dsh-base.
 
@@ -44,7 +44,7 @@
 
 - insert:
     - id: qoder-cloud-agents-loop
-      name: 'dsh-agent-qoder-cloud-agents'
+      name: '@qoder-ai/dsh-agent-qoder-cloud-agents'
       config:
         defaultModel: auto
 
