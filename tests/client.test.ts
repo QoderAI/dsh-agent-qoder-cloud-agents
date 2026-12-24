@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { QoderCloudAgentsClient, sendWithStream } from '../src/client.ts'
+import { automaticModel, orderedCatalogModels, QoderCloudAgentsClient, sendWithStream } from '../src/client.ts'
 import { decodeWireToolName, toCustomTools } from '../src/tools-bridge.ts'
 import type { ManagedAgentsUserMessageEventParams } from 'qoder-cloud-agents-sdk/managed'
 
@@ -300,5 +300,116 @@ describe('Managed session HTTP contract', () => {
     expect(ids).toEqual(['evt_a', 'evt_b'])
     const stream = await client.openSessionEventStream('sess_test', ids.at(-1), signal)
     await stream.close()
+  })
+
+  it('selects an enabled non-confidential model on multi-model enterprise catalogs lacking auto or Standard', () => {
+    expect(automaticModel([
+      { id: 'mode-ultra-off', display_name: '旗舰（Ultra）', is_enabled: false, price_factor: 0.1 } as never,
+      { id: 'mode-confidential', display_name: '机密（Confidential）', is_enabled: true, price_factor: 0.2 } as never,
+      { id: 'mode-ultra', display_name: '旗舰（Ultra）', is_enabled: true, price_factor: 8 } as never,
+      { id: 'mode-pro', display_name: '高级（Pro）', is_enabled: true, price_factor: 2 } as never,
+    ])?.id).toBe('mode-pro')
+
+    expect(automaticModel([
+      { id: 'mode-a', display_name: 'Custom A', is_enabled: true } as never,
+      { id: 'mode-b', display_name: 'Custom B', is_enabled: true, is_default: true } as never,
+    ])?.id).toBe('mode-b')
+
+    expect(orderedCatalogModels([
+      { id: 'mode-confidential', display_name: '机密（Confidential）', is_enabled: true } as never,
+      { id: 'mode-qwen', display_name: 'Qwen4-Max', is_enabled: true } as never,
+      { id: 'mode-pro', display_name: '高级（Pro）', is_enabled: true } as never,
+    ]).map(m => m.id)).toEqual(['mode-qwen', 'mode-pro', 'mode-confidential'])
+  })
+
+  it('resolves ensureBaseAgent default model via /models and retries POST /agents when a model is rejected', async () => {
+    const agentAttempts: string[] = []
+    const client = offlineClient(async (request, { pathname }) => {
+      if (request.method === 'GET') {
+        if (pathname === '/agents') return Response.json({ data: [] })
+        if (pathname === '/models') {
+          return Response.json({
+            data: [
+              { id: 'mode-rejected', display_name: 'Standard', is_enabled: true },
+              { id: 'mode-working', display_name: '高级（Pro）', is_enabled: true },
+            ],
+          })
+        }
+        throw new Error(`Unexpected GET ${pathname}`)
+      }
+      expect(pathname).toBe('/agents')
+      const body = await request.json() as { model: string }
+      agentAttempts.push(body.model)
+      if (body.model === 'mode-rejected') {
+        return Response.json({
+          error: { type: 'invalid_request_error', message: "Field 'model' must reference an available model." },
+        }, { status: 400 })
+      }
+      return Response.json({ id: 'agent_recovered', ...body, tools: [localOnly] })
+    })
+
+    await expect(client.ensureBaseAgent()).resolves.toBe('agent_recovered')
+    expect(agentAttempts).toEqual(['mode-rejected', 'mode-working'])
+  })
+
+  it('recovers createKernelSession and updateKernelSessionAgent when a stale model is rejected with 400', async () => {
+    const agentModels: string[] = []
+    const sessionPatches: unknown[] = []
+    const catalog = [
+      { id: 'ultimate', display_name: 'Ultimate', is_enabled: false },
+      { id: 'mode-pro', display_name: '高级（Pro）', is_enabled: true, efforts: ['low', 'medium'] },
+      { id: 'qmodel_latest', display_name: 'Qwen4-Max', is_enabled: true, efforts: ['high'] },
+    ]
+    const enabledIds = new Set(catalog.filter(m => m.is_enabled !== false).map(m => m.id))
+
+    const client = offlineClient(async (request, { pathname }) => {
+      if (request.method === 'GET') {
+        if (pathname === '/environments/env_test') return Response.json({ id: 'env_test', config: { type: 'self_hosted' } })
+        if (pathname === '/agents') return Response.json({ data: [] })
+        if (pathname === '/models') return Response.json({ data: catalog })
+        throw new Error(`Unexpected GET ${pathname}`)
+      }
+      const body = await request.json() as Record<string, unknown>
+      if (pathname === '/agents') {
+        const model = String(body.model)
+        agentModels.push(model)
+        if (!enabledIds.has(model)) {
+          return Response.json({
+            error: { type: 'invalid_request_error', message: "Field 'model' must reference an available model." },
+          }, { status: 400 })
+        }
+        return Response.json({ id: 'agent_test', ...body, tools: [localOnly] })
+      }
+      if (pathname === '/sessions') {
+        return Response.json({ id: 'sess_fallback' })
+      }
+      expect(pathname).toBe('/sessions/sess_fallback')
+      const agent = body.agent as { model: { id: string; effort?: string } }
+      sessionPatches.push(agent.model)
+      if (!enabledIds.has(agent.model.id)) {
+        return Response.json({
+          error: { type: 'invalid_request_error', message: "Field 'model' must reference an available model." },
+        }, { status: 400 })
+      }
+      return Response.json({ id: 'sess_fallback', agent })
+    }, { environmentId: 'env_test' })
+
+    // Stale model 'ultimate' with incompatible 'xhigh' effort falls back to 'mode-pro' without invalid effort.
+    const created = await client.createKernelSession({
+      model: 'ultimate',
+      reasoningEffort: 'xhigh',
+      systemPrompt: 'Workspace',
+      customTools,
+    })
+    expect(created.id).toBe('sess_fallback')
+    expect(agentModels).toEqual(['ultimate', 'mode-pro'])
+    expect(sessionPatches[0]).toEqual({ id: 'mode-pro' })
+
+    // Display-name model selection resolves directly to canonical catalog ID once catalog is loaded.
+    await client.updateKernelSessionAgent(created.id, {
+      model: { id: 'Qwen4-Max', effort: 'high' },
+      customTools,
+    })
+    expect(sessionPatches[1]).toEqual({ id: 'qmodel_latest', effort: 'high' })
   })
 })

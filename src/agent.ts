@@ -83,6 +83,7 @@ export interface KernelAgentRuntimeDeps {
   readonly defaultModel?: string
   readonly flush: () => Promise<void>
   readonly resolveClient: (signal?: AbortSignal) => Promise<QoderCloudAgentsTransport>
+  readonly reconcileModel?: (selection: Readonly<ModelSelection>, signal?: AbortSignal) => Promise<ModelSelection>
   readonly maxParallelToolCalls: () => number
 }
 
@@ -529,9 +530,14 @@ export class QoderCloudAgent implements Agent {
       const preparedCall = await this.prepareRequest(turn, step, decision.selection, signal)
       this.assertTurnPreset()
       const { config } = preparedCall
+      const effectiveSelection: ModelSelection = {
+        provider: config.provider,
+        model: config.model,
+        ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+      }
       const currentContext = webOnly ? undefined : this.loopCtx.systemPrompt.refreshContext(assembly, {
         ...assembleContextFor(this, signal),
-        modelSelection: decision.selection,
+        modelSelection: effectiveSelection,
       })
       const context = currentContext && this.runtimeContext.project(renderContextSections(currentContext))
       signal.throwIfAborted()
@@ -930,7 +936,18 @@ export class QoderCloudAgent implements Agent {
       throw new Error('agent/request cannot change the model selected for this step')
     }
     this.assertTurnPreset()
-    return this.loopCtx.llm.prepareCall(proposedConfig, signal)
+    let effectiveConfig = proposedConfig
+    if (proposedConfig.provider === QODER_CLOUD_AGENTS_PROVIDER && this.deps.reconcileModel !== undefined) {
+      const reconciled = await this.deps.reconcileModel(selection, signal)
+      signal.throwIfAborted()
+      this.assertTurnPreset()
+      if (reconciled.model !== selection.model || reconciled.reasoningEffort !== selection.reasoningEffort) {
+        this.model.select(reconciled)
+        const { provider: _p, model: _m, reasoningEffort: _e, ...rest } = proposedConfig
+        effectiveConfig = deepFreeze(structuredClone({ ...rest, ...reconciled }))
+      }
+    }
+    return this.loopCtx.llm.prepareCall(effectiveConfig, signal)
   }
 
   private recordRequestEnvelope(

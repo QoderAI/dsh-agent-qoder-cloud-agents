@@ -84,13 +84,94 @@ export interface CreateKernelSessionInput {
 export type SessionEvent = ManagedAgentsStreamSessionEventsUnion & { readonly id?: string }
 export type SessionEventStream = AsyncIterable<SessionEvent> & { close(): Promise<void> }
 
-/** The managed catalog may expose opaque mode IDs only. Never guess a paid high-tier route. */
+const MODEL_AVAILABILITY_ERROR_RE = /Field 'model'\b|\bmodel\b[^.\n]*\b(?:available|enabled)\b/i
+
+function isEnabledModel(model: ModelInfo): boolean {
+  return model.is_enabled !== false && typeof model.id === 'string' && model.id.trim().length > 0
+}
+
+function isConfidentialModel(model: ModelInfo): boolean {
+  return /confidential|机密/i.test(model.display_name ?? '')
+}
+
+function finitePriceFactor(model: ModelInfo): number {
+  return typeof model.price_factor === 'number' && Number.isFinite(model.price_factor) && model.price_factor >= 0
+    ? model.price_factor
+    : Number.POSITIVE_INFINITY
+}
+
+/** The managed catalog may expose opaque mode IDs only. Prefer Auto/default/standard/economy tiers and lowest price_factor over high-tier or confidential routes. */
 export function automaticModel(models: readonly ModelInfo[]): ModelInfo | undefined {
-  const available = models.filter(model => model.is_enabled !== false)
+  const available = models.filter(isEnabledModel)
+  if (available.length === 0) return undefined
+  const nonConfidential = available.filter(m => !isConfidentialModel(m))
+  const pool = nonConfidential.length > 0 ? nonConfidential : available
+  let lowestCost = pool[0]!
+  let bestFactor = finitePriceFactor(lowestCost)
+  for (let i = 1; i < pool.length; i++) {
+    const candidate = pool[i]!
+    const factor = finitePriceFactor(candidate)
+    if (factor < bestFactor) {
+      lowestCost = candidate
+      bestFactor = factor
+    }
+  }
   return available.find(m => m.id === DEFAULT_MODEL_ID)
     ?? available.find(m => /\bauto\b|自动/i.test(m.display_name ?? ''))
-    ?? available.find(m => /\bstandard\b|基础/i.test(m.display_name ?? ''))
-    ?? (available.length === 1 ? available[0] : undefined)
+    ?? available.find(m => (m as ModelInfo & { is_default?: boolean }).is_default === true && !isConfidentialModel(m))
+    ?? available.find(m => m.id === 'standard' || /\bstandard\b|基础/i.test(m.display_name ?? ''))
+    ?? available.find(m => /^(?:efficient|lite|fast)$/i.test(m.id) || /\b(?:efficient|lite|fast)\b|轻量|极速|快速/i.test(m.display_name ?? ''))
+    ?? lowestCost
+}
+
+/** Match a requested model identifier against enabled catalog entries by ID or display_name. */
+export function matchCatalogModel(models: readonly ModelInfo[], requested: string): ModelInfo | undefined {
+  const needle = requested.trim()
+  if (!needle) return undefined
+  const available = models.filter(isEnabledModel)
+  const lower = needle.toLowerCase()
+  return available.find(m => m.id === needle)
+    ?? available.find(m => m.id.toLowerCase() === lower)
+    ?? available.find(m => m.display_name?.trim() === needle)
+    ?? available.find(m => m.display_name?.trim().toLowerCase() === lower)
+}
+
+/** Order enabled catalog candidates for fallback when a requested model is unavailable or rejected. */
+export function orderedCatalogModels(models: readonly ModelInfo[], requested?: string): readonly ModelInfo[] {
+  const available = models.filter(isEnabledModel)
+  if (available.length === 0) return []
+  const ordered: ModelInfo[] = []
+  const push = (item: ModelInfo | undefined): void => {
+    if (item !== undefined && !ordered.some(existing => existing.id === item.id)) ordered.push(item)
+  }
+  if (requested && requested.trim().toLowerCase() !== DEFAULT_MODEL_ID) {
+    push(matchCatalogModel(available, requested))
+  }
+  push(automaticModel(available))
+  for (const item of available) {
+    if (!isConfidentialModel(item)) push(item)
+  }
+  for (const item of available) push(item)
+  return ordered
+}
+
+function compatibleEffort(model: ModelInfo | undefined, effort: string | undefined): string | undefined {
+  if (effort === undefined) return undefined
+  return model?.efforts?.includes(effort as never) ? effort : undefined
+}
+
+function isModelRejectionError(error: unknown): boolean {
+  if (error instanceof APIError) {
+    return error.status === 400
+      && (error.type === undefined || error.type === 'invalid_request_error')
+      && MODEL_AVAILABILITY_ERROR_RE.test(error.message)
+  }
+  if (error instanceof QoderCloudAgentsError) {
+    return error.status === 400
+      && error.errorType === 'invalid_request_error'
+      && MODEL_AVAILABILITY_ERROR_RE.test(error.message)
+  }
+  return false
 }
 
 export interface UpdateKernelSessionAgentInput {
@@ -206,6 +287,7 @@ function checkTools(value: unknown, expected: readonly ManagedAgentsCustomToolPa
 
 export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
   private autoId: string | undefined
+  private catalogModels: readonly ModelInfo[] | undefined
   private readonly sdk: ManagedClient
   private cachedEnvironmentId: string | undefined
   private cachedBaseAgentId: string | undefined
@@ -231,8 +313,9 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     return this.call(signal, async () => {
       const models: ModelInfo[] = []
       for await (const item of this.sdk.models.list({}, { signal: signal ?? null })) {
-        if (item.is_enabled !== false) models.push(item)
+        if (isEnabledModel(item)) models.push(item)
       }
+      this.catalogModels = models
       this.autoId = automaticModel(models)?.id
       return models
     })
@@ -267,11 +350,50 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     return id
   }
 
-  private async resolveId(model: string, signal?: AbortSignal): Promise<string> {
-    if (model && model !== DEFAULT_MODEL_ID) return model
-    if (!this.autoId) await this.listModels(signal)
-    if (!this.autoId) throw new Error('Select an available Qoder model in the model menu.')
-    return this.autoId
+  private async resolveRequestedModel(
+    model: string,
+    effort?: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly id: string; readonly effort?: string }> {
+    const trimmed = model.trim()
+    if (!trimmed || trimmed.toLowerCase() === DEFAULT_MODEL_ID) {
+      if (!this.autoId) await this.listModels(signal)
+      if (!this.autoId) throw new Error('Select an available Qoder model in the model menu.')
+      return { id: this.autoId, ...(effort === undefined ? {} : { effort }) }
+    }
+    if (this.catalogModels !== undefined && this.catalogModels.length > 0) {
+      let matched = matchCatalogModel(this.catalogModels, trimmed)
+      if (matched === undefined) {
+        const refreshed = await this.listModels(signal)
+        matched = matchCatalogModel(refreshed, trimmed)
+      }
+      if (matched !== undefined) {
+        return { id: matched.id, ...(effort === undefined ? {} : { effort }) }
+      }
+      const fallback = automaticModel(this.catalogModels)
+      if (fallback !== undefined) {
+        const safeEffort = compatibleEffort(fallback, effort)
+        return { id: fallback.id, ...(safeEffort === undefined ? {} : { effort: safeEffort }) }
+      }
+    }
+    return { id: trimmed, ...(effort === undefined ? {} : { effort }) }
+  }
+
+  private async loadFallbackCandidates(
+    requested: string | undefined,
+    excludeId: string,
+    signal?: AbortSignal,
+  ): Promise<readonly ModelInfo[]> {
+    try {
+      const models = await this.listModels(signal)
+      return orderedCatalogModels(models, requested).filter(item => item.id !== excludeId)
+    } catch (error: unknown) {
+      signal?.throwIfAborted()
+      if (error instanceof QoderCloudAgentsError && (error.status === 401 || error.status === 403)) {
+        throw error
+      }
+      return []
+    }
   }
 
   async ensureSelfHostedEnvironment(signal?: AbortSignal): Promise<string> {
@@ -308,7 +430,7 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     return this.call(signal, () => this.provisioningEnv!)
   }
 
-  async ensureBaseAgent(modelHint: string, signal?: AbortSignal): Promise<string> {
+  async ensureBaseAgent(modelHint = DEFAULT_MODEL_ID, signal?: AbortSignal): Promise<string> {
     if (this.cachedBaseAgentId !== undefined) return this.cachedBaseAgentId
     this.provisioningAgent ??= (async () => {
       try {
@@ -326,14 +448,34 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
             return agent.id
           }
         }
-        const resolvedModel = modelHint || DEFAULT_MODEL_ID
-        const created = await this.sdk.agents.create({
+        const createBaseAgent = (candidateModel: string) => this.sdk.agents.create({
           name: DEFAULT_BASE_AGENT_NAME,
           description: 'Base kernel agent overridden per DeepSeek Harness session',
-          model: resolvedModel,
+          model: candidateModel,
           tools: [{ type: BUILTIN_AGENT_TOOLSET_TYPE, default_config: { enabled: false } }],
           metadata: { source: 'dsh-agent-qoder-cloud-agents' },
         }, postOptions(signal))
+
+        const resolvedModel = (await this.resolveRequestedModel(modelHint || DEFAULT_MODEL_ID, undefined, signal)).id
+        let created
+        try {
+          created = await createBaseAgent(resolvedModel)
+        } catch (error: unknown) {
+          if (!isModelRejectionError(error)) throw error
+          const candidates = await this.loadFallbackCandidates(modelHint, resolvedModel, signal)
+          let lastError: unknown = error
+          for (const candidate of candidates) {
+            try {
+              created = await createBaseAgent(candidate.id)
+              if (this.autoId === resolvedModel) this.autoId = candidate.id
+              break
+            } catch (retryError: unknown) {
+              if (!isModelRejectionError(retryError)) throw retryError
+              lastError = retryError
+            }
+          }
+          if (!created) throw lastError
+        }
         checkTools(created.tools, [])
         this.cachedBaseAgentId = created.id
         return created.id
@@ -346,10 +488,10 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
 
   async createKernelSession(input: CreateKernelSessionInput, signal?: AbortSignal): Promise<ManagedAgentsSession> {
     validateSessionTools(input.customTools, input.webOnly)
-    const modelId = await this.resolveId(input.model, signal)
+    const resolvedModel = await this.resolveRequestedModel(input.model, input.reasoningEffort, signal)
     const [environmentId, baseAgentId] = await Promise.all([
       this.ensureSelfHostedEnvironment(signal),
-      this.ensureBaseAgent(modelId, signal),
+      this.ensureBaseAgent(resolvedModel.id, signal),
     ])
     const created = await this.call(signal, () => this.sdk.sessions.create({
       environment_id: environmentId,
@@ -364,10 +506,7 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
 
     await input.onCreated?.(created.id)
     return this.updateKernelSessionAgent(created.id, {
-      model: {
-        id: modelId,
-        ...(input.reasoningEffort === undefined ? {} : { effort: input.reasoningEffort }),
-      },
+      model: resolvedModel,
       systemPrompt: input.systemPrompt,
       customTools: input.customTools,
       webOnly: input.webOnly,
@@ -383,22 +522,52 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     if (patch.webOnly || patch.customTools !== undefined) {
       agentPatch.tools = buildSessionTools(patch.customTools ?? [], patch.webOnly)
     }
-    const modelId = patch.model && await this.resolveId(patch.model.id, signal)
-    if (modelId) {
-      agentPatch.model = buildModelConfig(modelId, patch.model?.effort)
+    const resolvedModel = patch.model && await this.resolveRequestedModel(patch.model.id, patch.model.effort, signal)
+    let appliedModelId = resolvedModel?.id
+    if (resolvedModel) {
+      agentPatch.model = buildModelConfig(resolvedModel.id, resolvedModel.effort)
     }
     if (patch.systemPrompt !== undefined) {
       agentPatch.system = patch.systemPrompt.length > 0 ? patch.systemPrompt : null
     }
-    const body: SessionUpdateParams = {
-      agent: agentPatch,
-      ...(patch.model || patch.systemPrompt !== undefined ? { betas: ['session-agent-patch-2026-07-21'] } : {}),
+    const betas = patch.model || patch.systemPrompt !== undefined ? ['session-agent-patch-2026-07-21'] : undefined
+    const sendUpdate = (modelOverride?: ManagedAgentsModelConfigParams) => {
+      const body: SessionUpdateParams = {
+        agent: modelOverride === undefined ? agentPatch : { ...agentPatch, model: modelOverride },
+        ...(betas === undefined ? {} : { betas }),
+      }
+      return this.call(signal, () => this.sdk.sessions.update(sessionId, body, postOptions(signal)))
     }
-    const updated = await this.call(signal, () => this.sdk.sessions.update(sessionId, body, postOptions(signal)))
+
+    let updated: ManagedAgentsSession
+    try {
+      updated = await sendUpdate()
+    } catch (error: unknown) {
+      if (!resolvedModel || !isModelRejectionError(error)) throw error
+      const candidates = await this.loadFallbackCandidates(patch.model?.id, resolvedModel.id, signal)
+      let lastError: unknown = error
+      let recovered: ManagedAgentsSession | undefined
+      for (const candidate of candidates) {
+        const effort = candidate.id === patch.model?.id
+          ? patch.model?.effort
+          : compatibleEffort(candidate, patch.model?.effort)
+        try {
+          recovered = await sendUpdate(buildModelConfig(candidate.id, effort))
+          appliedModelId = candidate.id
+          if (this.autoId === resolvedModel.id) this.autoId = candidate.id
+          break
+        } catch (retryError: unknown) {
+          if (!isModelRejectionError(retryError)) throw retryError
+          lastError = retryError
+        }
+      }
+      if (!recovered) throw lastError
+      updated = recovered
+    }
     if (patch.webOnly) checkChatTools(updated.agent)
     else if (patch.customTools) checkTools(updated.agent?.tools, patch.customTools)
     const model = updated.agent?.model
-    if (modelId && (typeof model === 'string' ? model : model?.id) !== modelId) {
+    if (appliedModelId && (typeof model === 'string' ? model : model?.id) !== appliedModelId) {
       throw new Error('Qoder did not apply the requested model')
     }
     if (patch.systemPrompt !== undefined && (updated.agent?.system ?? '') !== patch.systemPrompt) {
