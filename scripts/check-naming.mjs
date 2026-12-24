@@ -32,6 +32,16 @@ function walk(dir) {
 }
 
 walk(ROOT)
+try {
+  const lockLines = readFileSync(join(ROOT, 'package-lock.json'), 'utf8').split('\n')
+  for (let index = 0; index < lockLines.length; index++) {
+    if (lockLines[index].includes('alibaba-inc.com')) {
+      violations.push(`package-lock.json:${index + 1}: internal registry URL must not be committed (use https://registry.npmjs.org/)`)
+    }
+  }
+} catch {
+  // Ignore if package-lock.json is absent.
+}
 if (violations.length > 0) {
   console.error('Naming policy violation (use full "Qoder Cloud Agents" / "qoder-cloud-agents"):\n' + violations.join('\n'))
   process.exit(1)
