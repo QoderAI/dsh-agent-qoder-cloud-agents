@@ -41,18 +41,46 @@ import type {} from '@deepseek-ai/dsh-tools'
 import {
   DEFAULT_BASE_URL,
   DEFAULT_BASE_URL_ENV_KEYS,
+  DEFAULT_CLOUD_ENV_NAME,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
+  PREFERRED_CLOUD_ENV_NAMES,
   QODER_CLOUD_AGENTS_PROVIDER,
 } from './constants.ts'
 import {
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
+  type CreateCloudSandboxSessionInput,
   type QoderCloudAgentsTransport,
+  type UpdateCloudSandboxSessionAgentInput,
 } from './client.ts'
-import { QoderCloudAgent } from './agent.ts'
-import { creditsProjection } from './credits.ts'
+import {
+  QoderCloudAgent,
+  type HandoffSyncOutcome,
+  type HandoffToCloudOutcome,
+  type HandoffToLocalOutcome,
+} from './agent.ts'
+import { creditsProjection, type CreditsState } from './credits.ts'
+import { registerHandoffCommand } from './handoff-command.ts'
+import {
+  HandoffTracker,
+  handoffProjection,
+  type HandoffExecutionMode,
+  type HandoffProjectionView,
+  type HandoffStateRecord,
+} from './handoff-state.ts'
+import {
+  CLOUD_BUNDLE_MOUNT_PATH,
+  CLOUD_DELTA_OUTPUT_PATH,
+  CLOUD_HANDOFF_HELPER_SCRIPT,
+  CLOUD_HELPER_MOUNT_PATH,
+  applyWorkspaceDeltaToLocal,
+  normalizeSafeRelativePath,
+  packWorkspaceForHandoff,
+  type AppliedDeltaResult,
+  type PackedWorkspaceResult,
+} from './handoff-workspace.ts'
 import { DEEPSEEK_DEFAULT_MODEL, isDeepSeek, recordedNativeSelection } from './preset-model.ts'
 import { inboxProjectionDefinition, type KernelInboxState } from './inbox.ts'
 import { QoderCloudModelCatalogAdapter } from './model-catalog.ts'
@@ -61,10 +89,12 @@ export {
   BUILTIN_AGENT_TOOLSET_TYPE,
   DEFAULT_BASE_AGENT_NAME,
   DEFAULT_BASE_URL,
+  DEFAULT_CLOUD_ENV_NAME,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
   DEFAULT_SELF_HOSTED_ENV_NAME,
+  PREFERRED_CLOUD_ENV_NAMES,
   QODER_CLOUD_AGENTS_PROVIDER,
   QODER_CLOUD_AGENTS_PROVIDER_NAME,
 } from './constants.ts'
@@ -74,12 +104,38 @@ export {
   orderedCatalogModels,
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
+  type CreateCloudSandboxSessionInput,
   type CreateKernelSessionInput,
   type QoderCloudAgentsClientOptions,
   type QoderCloudAgentsTransport,
+  type UpdateCloudSandboxSessionAgentInput,
   type UpdateKernelSessionAgentInput,
 } from './client.ts'
-export { QoderCloudAgent } from './agent.ts'
+export {
+  QoderCloudAgent,
+  type HandoffSyncOutcome,
+  type HandoffToCloudOutcome,
+  type HandoffToLocalOutcome,
+} from './agent.ts'
+export {
+  HandoffTracker,
+  handoffProjection,
+  type HandoffExecutionMode,
+  type HandoffProjectionView,
+  type HandoffStateRecord,
+} from './handoff-state.ts'
+export {
+  CLOUD_BUNDLE_MOUNT_PATH,
+  CLOUD_DELTA_OUTPUT_PATH,
+  CLOUD_HANDOFF_HELPER_SCRIPT,
+  CLOUD_HELPER_MOUNT_PATH,
+  applyWorkspaceDeltaToLocal,
+  normalizeSafeRelativePath,
+  packWorkspaceForHandoff,
+  type AppliedDeltaResult,
+  type PackedWorkspaceResult,
+} from './handoff-workspace.ts'
+export { executeHandoffCommand, registerHandoffCommand } from './handoff-command.ts'
 export { QoderCloudModelCatalogAdapter } from './model-catalog.ts'
 export { projectRemoteStepStream, type StepStreamOutcome } from './event-projector.ts'
 export {
@@ -247,6 +303,7 @@ export interface Config {
   tokenEnv?: string
   token?: string
   environmentId?: string
+  cloudEnvironmentId?: string
   baseAgentId?: string
   defaultModel: string
   agents: ConfiguredAgentEntry[]
@@ -258,6 +315,7 @@ export interface RawConfig {
   tokenEnv?: string
   token?: string
   environmentId?: string
+  cloudEnvironmentId?: string
   baseAgentId?: string
   defaultModel?: string
   agents?: ConfiguredAgentEntry[]
@@ -310,6 +368,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     tokenEnv: z.string(),
     token: z.string(),
     environmentId: z.string(),
+    cloudEnvironmentId: z.string(),
     baseAgentId: z.string(),
     defaultModel: z.string().default(DEFAULT_MODEL_ID),
     transport: z.any(),
@@ -331,6 +390,8 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
   private readonly runtime: { ctx: Context }
   private modelProjectionHandle!: ProjectionHandle<ModelSelectionProjectionState>
   private inboxProjectionHandle!: ProjectionHandle<KernelInboxState>
+  private creditsProjectionHandle!: ProjectionHandle<CreditsState>
+  private handoffProjectionHandle!: ProjectionHandle<HandoffStateRecord | null>
   private cachedClientKey: string | undefined
   private cachedClient: QoderCloudAgentsTransport | undefined
   private catalogAdapter!: QoderCloudModelCatalogAdapter
@@ -355,7 +416,12 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     ctx.effect(() => () => ownership.dispose(), 'qoderCloudAgentLoop.transactions()')
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
     this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
-    await ctx.sessionProjections.register(creditsProjection)
+    this.creditsProjectionHandle = await ctx.sessionProjections.register(creditsProjection)
+    this.handoffProjectionHandle = await ctx.sessionProjections.register(handoffProjection)
+
+    ctx.inject(['commands'], (commandCtx: Context) => {
+      registerHandoffCommand(commandCtx)
+    })
 
     this.catalogAdapter = new QoderCloudModelCatalogAdapter(signal => this.resolveClient(signal), undefined, ctx)
     ctx.effect(
@@ -449,11 +515,19 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     )
   }
 
+  getCreditsView(session: Session): number | null {
+    return creditsProjection.wire.view(this.creditsProjectionHandle.stateOf(session))
+  }
+
+  getHandoffView(session: Session): HandoffProjectionView {
+    return handoffProjection.wire.view(this.handoffProjectionHandle.stateOf(session))
+  }
+
   async resolveClient(_signal?: AbortSignal): Promise<QoderCloudAgentsTransport> {
     if (this.injectedTransport !== undefined) return this.injectedTransport
     const token = await this.resolveToken()
     const baseURL = this.resolveBaseURL()
-    const key = `${baseURL}|${token}|${this.config.environmentId ?? ''}|${this.config.baseAgentId ?? ''}`
+    const key = `${baseURL}|${token}|${this.config.environmentId ?? ''}|${this.config.cloudEnvironmentId ?? ''}|${this.config.baseAgentId ?? ''}`
     if (this.cachedClient !== undefined && this.cachedClientKey === key) {
       return this.cachedClient
     }
@@ -462,6 +536,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       token,
       baseURL,
       ...(this.config.environmentId === undefined ? {} : { environmentId: this.config.environmentId }),
+      ...(this.config.cloudEnvironmentId === undefined ? {} : { cloudEnvironmentId: this.config.cloudEnvironmentId }),
       ...(this.config.baseAgentId === undefined ? {} : { baseAgentId: this.config.baseAgentId }),
     })
     this.cachedClientKey = key

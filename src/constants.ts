@@ -28,6 +28,18 @@ export const DEFAULT_BASE_URL_ENV_KEYS = ['QODER_CLOUD_AGENTS_BASE_URL', 'QODER_
 /** Auto-created `self_hosted` environment name reused across local Web and Desktop runs. */
 export const DEFAULT_SELF_HOSTED_ENV_NAME = 'dsh-agent-qoder-cloud-agents-local-03'
 
+/** Preferred `cloud` sandbox environment names checked (or auto-created) for cloud handoff runs. */
+export const DEFAULT_CLOUD_ENV_NAME = 'dsh-agent-qoder-cloud-agents-cloud'
+export const PREFERRED_CLOUD_ENV_NAMES = [
+  'dsh-agent-qoder-cloud-agents-cloud',
+  'dsh-default',
+  'Default',
+  'cloud',
+] as const
+
+/** Optional env keys overriding the target `cloud` sandbox environment ID during handoff. */
+export const DEFAULT_CLOUD_ENV_ID_KEYS = ['QODER_CLOUD_AGENTS_CLOUD_ENV_ID'] as const
+
 /** Name of the reusable Agent referenced by ID when creating a session. */
 export const DEFAULT_BASE_AGENT_NAME = 'dsh-agent-qoder-cloud-agents-kernel-03'
 
