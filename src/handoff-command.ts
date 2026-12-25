@@ -155,7 +155,7 @@ export async function executeHandoffCommand(
       }
 
       const skippedNote = outcome.skippedLargeFiles.length > 0
-        ? `\n（已跳过 ${outcome.skippedLargeFiles.length} 个超 4 MiB 大文件：${outcome.skippedLargeFiles.slice(0, 3).join(', ')}）`
+        ? `\n（已自动跳过 ${outcome.skippedLargeFiles.length} 个大体积媒体/二进制静态资源以加速同步，回拉时本机原文件完整保留）`
         : ''
 
       return {

@@ -29,13 +29,18 @@ import { z } from 'zod'
 const execFileAsync = promisify(execFile)
 
 /** Maximum number of workspace files included in one handoff bundle. */
-export const MAX_HANDOFF_FILE_COUNT = 2_000
-/** Maximum single-file raw byte size packed into a handoff bundle (4 MiB). */
-export const MAX_HANDOFF_SINGLE_FILE_BYTES = 4 * 1024 * 1024
-/** Maximum cumulative uncompressed bytes packed into a handoff bundle (32 MiB). */
-export const MAX_HANDOFF_TOTAL_RAW_BYTES = 32 * 1024 * 1024
-/** Maximum gzipped archive size uploaded via Qoder Files API (16 MiB). */
-export const MAX_HANDOFF_COMPRESSED_BYTES = 16 * 1024 * 1024
+export const MAX_HANDOFF_FILE_COUNT = 5_000
+/** Maximum single-file raw byte size packed into a handoff bundle (8 MiB). */
+export const MAX_HANDOFF_SINGLE_FILE_BYTES = 8 * 1024 * 1024
+/** Maximum raw byte size for binary media/image assets (256 KiB); larger screenshots/videos stay local untouched. */
+export const MAX_HANDOFF_BINARY_ASSET_BYTES = 256 * 1024
+/** Maximum cumulative uncompressed bytes packed into a handoff bundle (96 MiB). */
+export const MAX_HANDOFF_TOTAL_RAW_BYTES = 96 * 1024 * 1024
+/** Maximum gzipped archive size uploaded via Qoder Files API (28 MiB). */
+export const MAX_HANDOFF_COMPRESSED_BYTES = 28 * 1024 * 1024
+
+const HEAVY_ARCHIVE_OR_VIDEO_EXT_RE = /\.(?:mp4|mov|webm|mkv|avi|mp3|wav|flac|zip|tar|gz|tgz|bz2|xz|7z|dmg|pkg|iso|exe|dll|so|dylib|whl|jar|war)$/i
+const BINARY_ASSET_EXT_RE = /\.(?:gif|png|jpe?g|webp|ico|bmp|tiff?|pdf|woff2?|ttf|otf|eot)$/i
 
 export const CLOUD_BUNDLE_MOUNT_PATH = '/mnt/session/uploads/workspace-bundle.json.gz'
 export const CLOUD_HELPER_MOUNT_PATH = '/mnt/session/uploads/qoder-handoff.py'
@@ -316,7 +321,11 @@ export async function packWorkspaceForHandoff(
       throw error
     }
     if (!st.isFile() || st.isSymbolicLink()) continue
-    if (st.size > MAX_HANDOFF_SINGLE_FILE_BYTES) {
+    if (
+      HEAVY_ARCHIVE_OR_VIDEO_EXT_RE.test(relPosix) ||
+      (BINARY_ASSET_EXT_RE.test(relPosix) && st.size > MAX_HANDOFF_BINARY_ASSET_BYTES) ||
+      st.size > MAX_HANDOFF_SINGLE_FILE_BYTES
+    ) {
       skippedLargeFiles.push(relPosix)
       continue
     }
