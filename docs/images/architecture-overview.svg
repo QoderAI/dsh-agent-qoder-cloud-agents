@@ -32,7 +32,7 @@
 
   <!-- Title Block -->
   <text x="52" y="50" font-size="12" font-weight="700" letter-spacing="1.8" fill="#C2410C">ARCHITECTURE OVERVIEW  ·  BRAIN IN CLOUD, HANDS ON HOST</text>
-  <text x="52" y="88" font-size="27" font-weight="800" fill="#0F172A">dsh-agent-qoder-cloud-agents 系统分层与手脑分离总体架构</text>
+  <text x="52" y="88" font-size="27" font-weight="800" fill="#0F172A">@qoder-ai/dsh-agent-qoder-cloud-agents 系统分层与手脑分离架构</text>
   <text x="52" y="118" font-size="14" fill="#475569">零源码 Fork 叠合 DeepSeek Harness 宿主  ·  云端 self_hosted 免容器编排  ·  100% 本机工具执行与原生插件生态直通</text>
 
   <!-- Key Metrics Pill Bar -->
@@ -78,9 +78,9 @@
     <rect x="74" y="402" width="324" height="140" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
     <rect x="74" y="402" width="6" height="140" rx="3" fill="#2563EB"/>
     <text x="94" y="430" font-size="15" font-weight="700" fill="#0F172A">dsh-session 本地事件账本与投影</text>
-    <text x="94" y="453" font-size="12" fill="#334155">• JSONL 本地持久化（TurnStart / StepStart / TurnEnd）</text>
+    <text x="94" y="453" font-size="12" fill="#334155">• JSONL 本地持久化（turn/start · step/start · turn/end）</text>
     <text x="94" y="475" font-size="12" fill="#334155">• 重启自动读取 remoteSessionId 续接云端会话</text>
-    <text x="94" y="497" font-size="12" fill="#334155">• 历史分叉（buildForkSeed）自动隔离新建远端会话</text>
+    <text x="94" y="497" font-size="12" fill="#334155">• 历史分叉（inspectRemoteSessionLineage）隔离远端会话</text>
     <text x="94" y="522" font-family="Menlo, monospace" font-size="10.5" font-weight="600" fill="#1D4ED8">dsh-session-persistence-jsonl · Inbox</text>
 
     <!-- Subcard 1.3 -->
@@ -110,7 +110,7 @@
   <rect x="510" y="192" width="38" height="22" rx="6" fill="#4F46E5"/>
   <text x="529" y="207" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">02</text>
   <text x="558" y="209" font-size="17" font-weight="700" fill="#0F172A">内核驱动与协议桥接层</text>
-  <text x="510" y="233" font-size="12.5" fill="#4338CA">dsh-agent-qoder-cloud-agents  ·  实现 AgentFactory 标准契约</text>
+  <text x="510" y="233" font-size="12.5" fill="#4338CA">@qoder-ai/dsh-agent-qoder-cloud-agents  ·  实现 AgentFactory 标准契约</text>
 
   <g filter="url(#card-shadow)">
     <!-- Subcard 2.1 -->
@@ -127,7 +127,7 @@
     <rect x="510" y="402" width="6" height="140" rx="3" fill="#6D28D9"/>
     <text x="532" y="430" font-size="15" font-weight="700" fill="#0F172A">ToolsBridge 双向编码与 SHA-256 指纹热更</text>
     <text x="532" y="453" font-size="12.5" fill="#334155">• 将 ctx.tools 导出为云端 type: "custom" 客户端工具契约</text>
-    <text x="532" y="475" font-size="12.5" fill="#334155">• 16 个保留名（bash/read/...）与 mcp__* 自动透明映射 local__*</text>
+    <text x="532" y="475" font-size="12.5" fill="#334155">• 19 个保留名（bash/read/advisor/...）与 mcp__* 映射 local__*</text>
     <text x="532" y="497" font-size="12.5" fill="#334155">• 计算 (model, systemPrompt, customTools) 指纹步间按需热更</text>
     <text x="532" y="522" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#6D28D9">src/tools-bridge.ts · src/runtime-context.ts</text>
 

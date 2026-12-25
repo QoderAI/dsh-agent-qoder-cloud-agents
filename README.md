@@ -1,178 +1,100 @@
-# dsh-agent-qoder-cloud-agents
+# @qoder-ai/dsh-agent-qoder-cloud-agents
 
-本插件为 DeepSeek Harness（`dsh`）添加两个使用 **Qoder Cloud Agents** 推理的预设。DSH 原版预设使用原生模型接口，支持 DeepSeek 和用户在 DSH 中配置的其他供应商。
+[![npm version](https://img.shields.io/npm/v/@qoder-ai/dsh-agent-qoder-cloud-agents)](https://www.npmjs.com/package/@qoder-ai/dsh-agent-qoder-cloud-agents)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-新建会话时，在发送第一条消息前从预设菜单选择模式。
+**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「云端大脑 + 本机双手」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
 
-- **Qoder 本地工作区**（`qoder-local`，默认）在本机执行终端命令、读写文件和调用 MCP 等工具，沿用 DSH 的权限审批。
-- **Qoder Chat**（`qoder-chat`）仅允许 Qoder 原生的 `WebSearch` 和 `WebFetch`。助手可以搜索和读取公开网页，无法调用本机工具、MCP、Skills 或子代理。联网查询由 Qoder 处理，无需为 Chat 另配 DeepSeek 搜索凭据。
-- **原版 Chat**（`chat`）沿用 DSH 自带的提示词、网页工具和上下文压缩插件。联网搜索取决于 DSH 的搜索服务配置。
-- **Standard、PTC、Minimal、Cordis** 各自保留原版预设的工具配置。
-
-输入框的模型菜单和 `/model` 都按当前会话的预设筛选。两个 Qoder 预设只显示 Qoder 模型。原版预设只显示 DSH 已配置且有可用模型的其他供应商。未配置时，列表为空，输入框菜单提示“暂无可用模型”。在设置中配置供应商后即可选择相应模型。切换预设不会改变其他会话的列表。
-
-两个 Qoder 预设的模型菜单和 `/model` 会在模型名后显示 `/models` 返回的 Credits 参考倍率（`price_factor`），例如 **Auto · 0.3×**。倍率为零时显示 **0×**，缺失或无效时只显示模型名。Auto 回退到其他档位时使用该档位的倍率。
-
-输入框下方显示云端返回的会话累计用量，例如 **0.42 Credits**。每次收到 `session.usage` 时，用最新的 `total_credits` 覆盖上次读数。刷新或恢复会话会保留读数，分叉会话从自己的首个快照开始显示。云端未提供 token 计数时，插件不估算也不补零，轮次、步数和耗时仍由 DSH 统计。升级前已写入历史记录的零值不会被改写。
-
-| 与上游 `dsh` 解耦方式 | 云端沙箱冷启动开销 | 工具与 MCP 执行位置 | 原生 UI / 审批 / Hook 兼容度 | 本机网络要求 |
+| 解耦方式 | 云端沙箱冷启动 | 工具与 MCP 执行位置 | 原生 UI / 审批 / 插件兼容度 | 本机网络要求 |
 | :---: | :---: | :---: | :---: | :---: |
-| **零源码 Fork**（`cordis.patch.yml` 叠合） | **0 ms**（`self_hosted` 免容器） | Qoder 本地工作区在本机执行，Qoder Chat 由 Qoder 执行网页工具 | **100% 原生复用** | **仅需 HTTPS 出向 + SSE**（免公网入站） |
+| **零源码 Fork**（`cordis.patch.yml`） | **0 ms**（`self_hosted` 免容器） | `qoder-local` 本机直接执行，`qoder-chat` 云端执行网页工具 | **100% 原生复用** | **仅需 HTTPS 出向 + SSE**（免公网入站） |
 
-### DSH 0.3 兼容范围
+---
 
-当前支持 `>=0.3.0-rc.1 <=0.3.0-rc.4`。宿主与它自带的 Web 组件保持同版，插件可在这四个 RC 之间复用。启动器读取 `package.json` 的 `engines.dsh`，DSH 开发依赖及插件自带的 `dsh-brand`、`dsh-util-values` 仍固定在 `0.3.0-rc.2`。旧版 0.2 缺少本插件依赖的 SessionData 和 SessionStore 接口。后续 RC 和正式版需要单独验证。迁移背景见[升级方案和回滚说明](./docs/dsh-0.3.0-rc.2-upgrade-plan.md)。
+## 目录
 
-`doctor`、`install`、`up`、`web` 和无参数启动都会先检查 `dsh --version`。版本不兼容时，启动器报告实际版本和支持范围，在安装或启动前退出。构建时 `tsdown` 将版本检查所需的 `semver` 打入 CLI，使用已构建的 CLI 无需另装该依赖。
+- [一、适用场景与插件选型](#一适用场景与插件选型)
+- [二、快速上手（安装、配置 PAT 与日常使用）](#二快速上手安装配置-pat-与日常使用)
+- [三、系统架构与核心协议设计](#三系统架构与核心协议设计)
+- [四、二次开发、测试与发版指南](#四二次开发测试与发版指南)
+- [五、常见故障排查速查](#五常见故障排查速查)
 
-恢复未记录预设的原生会话时，插件保留已保存的原生模型。恢复过程中显式指定的新原生模型优先于历史选择。如果 Web 为它挂载了默认 Qoder 预设，插件会在发布前切回标准模式。直接分叉也执行这项检查。已明确选择预设的会话仍受该预设的供应商限制。
+---
 
-与旧版并行时，请在独立运行目录安装新版 CLI，用独立的 `DSH_HOME` 和 profile，避免两个守护进程写入同一份插件、凭据和会话记录。下例假定新版 CLI、pnpm 和 Node.js 已进入 PATH，且已在新目录安全配置个人令牌。
+## 一、适用场景与插件选型
+
+### 1. 典型使用场景
+
+- **本地未提交代码的实时开发与单测闭环**：直接读写本机工作区尚未 `git commit` / `git push` 的代码，秒级运行本地测试与构建工具，无需配置代码仓库令牌（`QODER_GIT_TOKEN`）。
+- **企业内网与本地研发环境直连**：天然复用开发者本机 VPN、内网服务、本地数据库、Docker / OrbStack 容器、内网 CLI（如 `gh`、`kubectl`）以及本地 `stdio` / 内网 HTTP MCP Server，内网凭据无需上传云端。
+- **人机协同重构与长周期自驱**：完整保留 DeepSeek Harness 原生的文件树联动、权限审批弹窗、`Plan` 模式（先评审方案再解锁写操作）、`/goal` 多轮验证自驱、Skills 与子智能体（`subagent`）。
+- **多模态截图排障与架构图分析**：支持在输入框直接粘贴或拖拽 `PNG / JPEG / WebP / GIF` 图片（自动识别模型 `is_vl` 视觉能力并在内联 Base64 与 Files API 间分流），本地工作区工具也可回传图片供模型核验 UI。
+- **零本机暴露的安全联网问答（`Qoder Chat` 预设）**：仅启用 Qoder 云端原生 `WebSearch` 与 `WebFetch`，完全隔离本机文件系统与终端，无需额配第三方搜索 API Key 即可进行技术调研与文档检索。
+
+### 2. Qoder 系列 DSH 插件选型对比
+
+| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） | `@qoder-ai/dsh-qoder-bots`<br>（[常驻云电脑 Bot](https://github.com/QoderAI/dsh-qoder-bots)） |
+| --- | --- | --- | --- |
+| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） | Qoder 持久化共享云电脑（带远程浏览器） |
+| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 | 独立 Bot 桌面空间 + 可选挂载远端仓库 |
+| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` | Qoder PAT（按需配 `QODER_GIT_TOKEN`） |
+| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` | `>=0.2.0-0 <0.4.0` |
+| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 | 7×24 定时巡检、长期记忆库与浏览器人工接管 |
+
+> **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
+
+---
+
+## 二、快速上手（安装、配置 PAT 与日常使用）
+
+### 1. 环境前置要求
+
+- **Node.js**：`^24.22.3 || >=26.13.1`
+- **DeepSeek Harness（`dsh`）**：`>=0.3.0-rc.1 <=0.3.0-rc.4`（可通过 `dsh --version` 查看；安装或升级指定版本：`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`）
+- **Qoder 个人访问令牌（PAT）**：在 [Qoder 控制台](https://qoder.com) 的 **Personal Access Tokens** 页面创建，形如 `pt-...`。
+
+### 2. 安装插件（三种方式任选其一）
+
+#### 方式 A：在 DSH Web / 桌面客户端界面安装（推荐）
+
+1. 打开 DeepSeek Harness Web 页面或 Mac / Windows 桌面客户端；
+2. 进入左下角 **「设置」→「插件」→「安装插件」**；
+3. 直接输入 npm 包名 **`@qoder-ai/dsh-agent-qoder-cloud-agents`**（或从 [GitHub Releases](https://github.com/QoderAI/dsh-agent-qoder-cloud-agents/releases) 下载 `.tgz` 后填入本机绝对路径）；
+4. 安装后列表中显示 **「Qoder Cloud Agents 内核驱动」**。
+
+#### 方式 B：通过 `dsh plugin` CLI 安装到指定 Profile
 
 ```bash
-export DSH_HOME="$HOME/.dsh-next"
-node ./lib/bin.js doctor --require-pat
-node ./lib/bin.js up --profile qoder-next --port 3180 --no-open
-node ./lib/bin.js status --profile qoder-next --port 3180
-node ./lib/bin.js down --profile qoder-next --port 3180
+dsh plugin --profile web add @qoder-ai/dsh-agent-qoder-cloud-agents@latest
 ```
 
-以上为本地生命周期命令，最后一条会停止新版。通过 HTTPS 代理部署时，要在启动时传入 `--public-url` 和 `--trusted-host`。代理应转发外部 Host、原始 Origin、根路径 POST 和 WebSocket，启用 Secure Cookie。登录链接、设备配对和二维码会授予本机操作权限，勿公开分享。浏览器登录凭据和 Qoder 个人令牌分开管理。
+#### 方式 C：使用内置 `qoder-harness` CLI 启动独立 `qoder-web` 守护实例
 
-Qoder 的 Auto 优先使用目录中的自动档位或默认模型，缺少时依次选用 Standard、轻量档位或当前最低倍率的非机密可用模型，并在菜单显示实际档位；已保存的旧模型在当前账号不可用时也会自动回退到可用模型。模型目录不可用时的 Auto 占位项不保证推理可用。取消一次模型选择不会中断其他调用方的目录加载。检测到凭据或网关变更并切换客户端后，旧请求的结果不再写入目录。
-
-### 图片与附件
-
-两个 Qoder 模式都可以在输入框粘贴、拖入或选择 PNG、JPEG、WebP 和 GIF，支持纯图片和多图配文字。模型目录的 `is_vl` 决定是否启用图片输入，缺少该字段时读取 SDK 的 `capabilities.image_input.supported`。没有明确视觉能力的模型只接受文字。
-
-- Qoder Chat 仅发送所附图片的预览和说明，不提供本机路径或本地工具。Qoder 本地工作区还可通过 `read_image` 等工具回传图片，普通文件沿用 DSH 的只读副本引用。
-- DSH 会校验并规范化图片。发送时，插件把小图以 Base64 放进消息，单张请求图片超过 2 MiB 或累计内联编码将超过 10 MiB 时，使用 Qoder Files API 上传并发送 `file_id`。重复引用同一张内联图片也计入累计大小。自定义传输层不支持上传时，超过内联上限的输入会被拒绝。每次输入最多 60 张、总计 32 MiB，还需符合本机 DSH 限制。云端文件按服务端策略保留，插件不会自动删除。
-- 本机会话记录保留附件引用。普通续聊不重复上传旧图。分叉纯 Qoder 历史时，仍保留的图片会随历史重新发送给新会话。请只附加允许分享给 Qoder 的内容。
-
-### 一句话交给 Agent（下载 → 按需二开 → 安装 → 后台启动验收）
-
-仓库内置 [`AGENTS.md`](./AGENTS.md)、[`CLAUDE.md`](./CLAUDE.md) 与 [`llms.txt`](./llms.txt) 自举规范，并配套非阻塞守护命令 `qoder-harness up`。将下面这段话直接发给你的 Coding Agent（Qoder、Claude Code、Codex、Cursor 等）即可全自动完成闭环：
-
-```text
-克隆或更新 https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git，严格遵循仓库内 AGENTS.md 完成环境与凭据自检、【在此填写你的定制改动需求，或留空直接部署】，跑通全部校验后执行 node ./lib/bin.js up --port 3080 完成覆盖安装、后台平滑重启与 HTTP 探活验收，最后把可访问地址与运行状态发我。
-```
-
----
-
-## 一、总体架构与模块职责
-
-![dsh-agent-qoder-cloud-agents 系统分层与手脑分离总体架构](./docs/images/architecture-overview.svg)
-
-上图及工具回环说明以默认的本地工作区为例。两个 Qoder 预设将用户消息和提示词发给 Qoder，原版预设将推理请求发给 DSH 中选定的模型供应商。使用本地工具的预设还可能发送工作目录、分叉历史和工具输出。请先核对可共享的内容和工具权限。
-
-1. **本地交互与会话宿主层（复用 `@deepseek-ai/dsh-base` 与 Web / Desktop 前端壳）**
-   - 本机 `127.0.0.1` Web 版（独立 `qoder-web` Profile）与桌面客户端共享同一套单用户本地 Cordis 宿主进程。
-   - 完整保留 `dsh-session` 本地 JSONL 事件账本、`ui-tool` 工具卡片、`ui-jobs` 后台任务面板、`ui-model-selection` 模型选择器、进程重启会话恢复与历史节点分叉（Fork）。
-2. **内核驱动与协议桥接层（本仓库 `dsh-agent-qoder-cloud-agents`）**
-   - 通过 `ctx.agents.setFactory` 注册统一工厂，按预设选择推理服务。原版预设通过 DSH 原生模型接口推理，无需创建 Qoder 云端会话。
-   - 本地工作区将宿主当前激活的 `ctx.tools` 桥接为 Qoder Cloud Agents 客户端 `type: "custom"` 工具契约，负责保留工具名双向映射、SHA-256 指纹步间热更、SSE `event_deltas` 增量流对齐与游标断线续连。
-3. **云端控制面 × 本机执行面（手脑分离边界）**
-   - 两个 Qoder 预设共用 `self_hosted` 环境，无需托管容器或额外 Worker。基础 Agent 关闭所有云端内置工具。仅 `qoder-chat` 会话用 `enabled_tools` 明确启用 `WebSearch` 和 `WebFetch`，不注册客户端 `custom` 工具。
-   - **双手（本机工作区直接执行面）**：当云端模型发出 `agent.custom_tool_use` 并进入 `requires_action` 挂起态时，由本机 `ctx.tools.execute` 直接操作用户当前工作目录（`cwd`）、本机终端、Git 仓库、`stdio` / 内网 MCP 服务，并完整经过 `dsh-sandbox-policy` 越界拦截与 `ui-approval` 弹窗审批。
-
-### 核心源码模块对照
-
-| 文件路径 | 核心职责 |
-|---|---|
-| [`cordis.patch.yml`](./cordis.patch.yml) | 关闭默认 `agent-loop`，保留 DeepSeek 账号与模型适配器，注册默认工作区 `qoder-local` 与聊天预设 `qoder-chat` |
-| [`src/index.ts`](./src/index.ts) | Cordis 插件入口：解析多源凭据、装配内核服务与模型目录提供方、将默认预设指向 `qoder-local` |
-| [`src/model-picker.ts`](./src/model-picker.ts) 和 [`src/preset-model.ts`](./src/preset-model.ts) | 前端按会话过滤模型目录，后端按相同规则校验模型选择 |
-| [`src/agent.ts`](./src/agent.ts) | `QoderCloudAgent` 管理回合生命周期、步间热更、工具并发执行、取消联动与 `/goal` 续跑 |
-| [`src/client.ts`](./src/client.ts) | Qoder Cloud Agents 网关客户端：管理 `self_hosted` 环境与基座 Agent 缓存、三段式会话创建、热更新与 SSE 游标重连 |
-| [`src/tools-bridge.ts`](./src/tools-bridge.ts) | 工具契约桥接器：JSON Schema 归一化、保留工具名 `local__*` 双向编解码、`(model, systemPrompt, tools)` SHA-256 指纹计算 |
-| [`src/event-projector.ts`](./src/event-projector.ts) | 事件流投影器：对齐 `event_deltas` 思考状态、正文增量流与终态事件去重，解析 `custom_tool_use` 与 `status_idle` |
-| [`src/runtime-context.ts`](./src/runtime-context.ts) | 更新运行时上下文，用 `inspectRemoteSessionLineage` 识别可复用的云端会话和分叉历史 |
-| [`src/remote-delivery.ts`](./src/remote-delivery.ts) | 持久化本地与云端会话的绑定关系，恢复待发送的工具结果并核对回执 |
-| [`src/managed-content.ts`](./src/managed-content.ts) | 处理用户输入和工具结果中的附件，校验图片数量与大小 |
-| [`src/model-catalog.ts`](./src/model-catalog.ts) | 模型目录同步：按需拉取 `/models` 接口映射为 `dsh` 模型选择器条目，内置离线回退目录（`auto` 等） |
-| [`src/bin.ts`](./src/bin.ts) | `qoder-harness` 运维 CLI：提供 `up / status / down` 非阻塞后台守护、`doctor` 自检、`install` 安装与 `web` 前台启动 |
-| [`AGENTS.md`](./AGENTS.md) / [`llms.txt`](./llms.txt) | Agent 自举规范与红线清单：供各类 Coding Agent 自动执行「下载 → 改动 → 校验 → 覆盖安装 → 探活启动」 |
-
----
-
-## 二、单轮对话、本地 Custom Tool 回环与动态热更新
-
-![单轮对话、本地 Custom Tool 回环与动态热更新时序](./docs/images/turn-tool-lifecycle.svg)
-
-### 关键协议与工程细节
-
-1. **三段式会话初始化与 SHA-256 指纹步间热更**
-   - 新建云端会话依次执行 `POST /sessions`（绑定 `agent: baseAgentId` 与 `self_hosted` 环境）→ `POST /sessions/{id}`（写入当前 `model`、`system` 与预设允许的工具列表）→ 确认 SSE 已连接 → `POST /sessions/{id}/events`（投递 `user.message`）。
-   - 每个推理 Step 开始前先触发 `agent/pre-step` 瀑布流收集最新 `ctx.systemPrompt` 与 `ctx.tools`，计算 SHA-256 指纹；仅当指纹变化（例如进出 `dsh-plan-mode`、`AGENTS.md` 变更、动态启用 Skill 或切换模型档位）时才调用 `POST /sessions/{id}` 原地热更，避免冗余请求。
-2. **保留工具名与 `mcp__*` 双向透明编解码**
-   - 客户端 `custom` 工具不能使用 Qoder Cloud Agents 的保留名或 `mcp__` 前缀。保留名不区分大小写，包括 `bash`、`read`、`WebSearch`、`VideoGen`、`video_gen` 和 `advisor` 等，完整列表见 [`SERVER_RESERVED_BUILTIN_NAMES`](./src/tools-bridge.ts)。
-   - [`src/tools-bridge.ts`](./src/tools-bridge.ts) 在出向注册时自动将冲突名称编码为 `local__<name>`（如 `read` → `local__read`、`mcp__git__status` → `local__mcp__git__status`，非冲突名称如 `exit_plan_mode`、`todo_write`、`subagent` 保持原样）；[`src/event-projector.ts`](./src/event-projector.ts) 在收到 `agent.custom_tool_use` 时自动剥离 `local__` 前缀还原真实名称，使 `dsh` 原生工具与 UI 渲染卡片零感知运行。
-3. **崩溃恢复、历史分叉（Fork）与防死锁兜底**
-   - **断点续接**。创建远端会话后立即记录绑定。SSE 中断时按最后一个完整事件或发送回执续订。游标被拒绝时，从发送回执起补查历史，等到新事件才恢复订阅。无法安全定位或重试耗尽时报告错误。已投递的云端步骤失败后，插件不会自动重发输入或空等下一轮回复。
-   - **分叉隔离**。Qoder 分叉使用独立云端会话。只有存在继承事件和可验证的 Qoder 回复、且没有其他供应商回复时，才附带分叉点之前的历史。绑定后首发中断时，插件先核对云端用户消息，确认尚未发送才补上历史。无法核实时停止发送。
-   - **工具结果**。本机工具要求结束回合时，插件记录停止意图，回传结果后取消云端回合。恢复时先核对回执，缺少整批回执时沿用原幂等键重发，部分送达时暂停。已卸载工具的调用会收到错误结果。用户点击停止时，插件中止本机操作并请求云端取消。
-
----
-
-## 三、与上游 DeepSeek Harness 的解耦机制与升级 SOP
-
-本仓库**不复制、不修改 `@deepseek-ai/dsh` 任何源码**，仅通过 `peerDependencies` 依赖官方契约接口，并利用 `dsh` 原生 Bundle 叠合机制（[`cordis.patch.yml`](./cordis.patch.yml)）完成内核替换：
-
-- **原生推理服务**沿用 `dsh-base` 中的 `deepseek-account`、`llm-deepseek` 与 `llm-deepseek-account`，分别提供账号服务、API 密钥推理和账号推理。
-- **宿主层**停用默认 `agent-loop`、`session-title-llm` 和 `session-telemetry-otel`。沿用 DSH Web 的设置，宿主不统一加载 `compaction-basic`、`command-compact`、`tool-result-pruner`、`workflow-ptc`、`tool-workflow` 和 `tool-subagent-fork`，保留 `ptc-runtime` 与 `subagent-fork-in-process` 服务。
-- **预设层**由各预设分别加载所需能力。原版 Standard 保留长对话压缩、`/compact`、工具结果裁剪、工作流和子代理分叉。原版 PTC 保留压缩并使用 `tool-registry-ptc`，按上游配置停用 `workflow-ptc` 和 `tool-workflow`。两个 Qoder 预设由云端管理长对话上下文。
-
-### 上游 `dsh` 发版升级四步 SOP
-
-在已支持范围内升级时无需调整插件依赖。要扩大范围，先核对候选版本的会话、预设和工具接口，在测试分支同步调整 `engines.dsh`、DSH 对等依赖和 CLI 边界测试，并在各目标版本验证安装、双路对话、无预设历史恢复和分叉。
+`qoder-harness` 会自动初始化独立的 `~/.dsh/profiles/qoder-web` Profile，不改动你原有的 `web` Profile 配置，适合多实例隔离或本地源码调试：
 
 ```bash
-# 1. 在独立目录切换到候选 dsh，确认版本并安装插件开发依赖
-dsh --version
-npm install
+# 自检 dsh 版本与 PAT 配置状态
+npx --package=@qoder-ai/dsh-agent-qoder-cloud-agents qoder-harness doctor --require-pat
 
-# 2. 运行命名红线检查、TypeScript 契约类型检查与 Cordis 集成单测
-npm run check:naming && npm run typecheck && npm test
+# 后台启动独立 qoder-web 实例并执行 HTTP 就绪探活
+npx --package=@qoder-ai/dsh-agent-qoder-cloud-agents qoder-harness up --profile qoder-web --port 3080
 
-# 3. 一键完成构建、打包覆盖安装、平滑重启旧守护进程并验证 HTTP 探活
-npx qoder-harness up --port 3080
-
-# 4. 查看运行状态与日志路径
-npx qoder-harness status --port 3080
+# 查看运行 PID、探活状态与日志路径 / 优雅停服
+npx --package=@qoder-ai/dsh-agent-qoder-cloud-agents qoder-harness status --profile qoder-web --port 3080
+npx --package=@qoder-ai/dsh-agent-qoder-cloud-agents qoder-harness down --profile qoder-web --port 3080
 ```
 
----
+### 3. 配置 Qoder PAT 凭据
 
-## 四、本地工作区的原生插件兼容性
-
-| 能力域 / 插件包 | 兼容状态 | 运行机制说明 |
-|---|---|---|
-| 工作台 UI / 文件树 / 内置终端 / 文档预览 / Git 变更卡片 | ✅ 原生支持 | 直接读写本机 `cwd` 文件系统并消费 `dsh-session` 标准事件流 |
-| 本机基础工具（`dsh-tool-bash` / `pwsh` / `fs` / `fs-search` / `jobs` / `document`） | ✅ 原生支持 | 经 `local__*` 双向映射回环至本机 `ctx.tools.execute` 执行 |
-| 交互与治理工具（`dsh-tool-ask-user` / `todo` / `schedule` / `present`） | ✅ 原生支持 | 100% 复用原生交互卡片、待办列表与定时触发能力 |
-| 复合模式插件（`dsh-plan-mode`、`/goal`、`AGENTS.md`、`dsh-tool-skill`） | ✅ 原生支持 | 步间 SHA-256 指纹热更 `system` / `tools`，配合 `agent/turn-stopping` 实现多轮自驱 |
-| 子智能体与多智能体协作（`dsh-tool-subagent` `spawn`、`dsh-agent-team`） | ✅ 原生支持 | 子智能体经 `ctx.agents.create()` 自动映射为独立云端 Session |
-| 本地与内网 MCP（`dsh-mcp-manager`）及安全审批（`dsh-sandbox-policy`） | ✅ 原生支持 | 宿主机直连本地 `stdio` 或企业内网 MCP，工具调用前强制经过本机权限策略与审批弹窗 |
-| DSH 上下文压缩与 PTC 脚本编排 | ⛔ Qoder 本地工作区未启用 | Qoder 云端会话管理长对话上下文，原版预设保留各自的插件配置 |
-
----
-
-## 五、部署、运维与排障指南
-
-### 1. 环境要求与凭据配置
-
-- 运行需要 Node.js `^24.22.3 || >=26.13.1`、`@deepseek-ai/dsh`（`>=0.3.0-rc.1 <=0.3.0-rc.4`）和 `pnpm`。
-- **原版预设**默认使用 DeepSeek。可以在 DSH 模型设置中配置 API 密钥或在启动环境中设置 `DEEPSEEK_API_KEY`（`deepseek-official`），也可以在 DSH 中登录 DeepSeek 账号（`deepseek-account`）或选择其他已配置供应商的模型。原版预设没有可用模型时不会回退到 Qoder。
-- **Qoder 预设**按以下顺序查找个人令牌，优先读取 `~/.dsh/.env`，其次读取当前 Shell 环境变量，最后查询 `dsh-credentials` 凭据库（`qoder-cloud-agents`）。
+插件按以下优先级解析凭据：`~/.dsh/.env` / 进程环境变量 → `dsh-credentials` 凭据存储：
 
 | 环境变量 | 必填 | 默认值 | 说明 |
-|---|:---:|---|---|
-| `QODER_CLOUD_AGENTS_PAT` | 是（二选一） | — | Qoder 个人访问令牌（形如 `pt-...`），与 `QODER_PAT` 等效 |
-| `QODER_PAT` | 否 | — | 兼容标准令牌变量名，未设置 `QODER_CLOUD_AGENTS_PAT` 时自动读取 |
-| `QODER_CLOUD_AGENTS_BASE_URL` | 否 | `https://api.qoder.com/api/v1/cloud` | 云端控制面网关地址；联调测试环境可设为 `https://openapi.test.qoder.sh/api/v1/cloud` |
-| `QODER_CLOUD_AGENTS_REQUEST_TIMEOUT_MS` | 否 | `60000` | 单次控制面 REST 请求超时时间（毫秒） |
+| --- | :---: | --- | --- |
+| `QODER_CLOUD_AGENTS_PAT` | 二选一 | — | 推荐显式变量名，形如 `pt-...` |
+| `QODER_PAT` | 二选一 | — | 兼容通用令牌变量名，未设置 `QODER_CLOUD_AGENTS_PAT` 时自动读取 |
+| `QODER_CLOUD_AGENTS_BASE_URL` | 否 | `https://api.qoder.com/api/v1/cloud` | 云端控制面地址（专有云或测试网关可按需覆盖） |
 
-初始化 `~/.dsh/.env`：
+写入 `~/.dsh/.env` 并设置最小文件权限：
 
 ```bash
 mkdir -p ~/.dsh
@@ -182,44 +104,139 @@ EOF
 chmod 600 ~/.dsh/.env
 ```
 
-### 2. 构建、安装与启动本地 `127.0.0.1` Web 版
+> **生效提示**：修改 `~/.dsh/.env` 或通过 CLI 安装/升级插件后，请**重启 `dsh web` 后台进程**（或完全退出重开桌面客户端）；仅刷新浏览器页面不会重新加载 `.env`。
 
-`qoder-harness` 使用独立的 `~/.dsh/profiles/qoder-web` Profile 与稳定插件归档路径 `~/.dsh/plugins/dsh-agent-qoder-cloud-agents.tgz`，不会污染原有的 `~/.dsh/profiles/web` 配置：
+### 4. 日常使用说明
+
+1. **按会话切换预设（Preset）**：点击「新会话」，在发送首条消息前从预设菜单选择模式：
+   - **Qoder 本地工作区**（`qoder-local`，默认）：启用全部本机工具、MCP、Skills、`Plan` 模式、`/goal` 与安全审批；
+   - **Qoder Chat**（`qoder-chat`）：仅启用 Qoder 原生 `WebSearch` 与 `WebFetch` 联网问答，禁用一切本机文件与命令工具；
+   - **原版预设（`Standard`、`PTC`、`Chat`、`Minimal`、`Cordis`）**：自动走你在 DSH 中配置的 DeepSeek 或第三方模型接口，不创建 Qoder 云端会话，也不消耗 Qoder Credits。
+2. **模型档位、Credits 倍率与自动回退**：
+   - 输入框右下角模型菜单与 `/model` 按当前预设自动过滤：Qoder 预设仅展示当前账号可用的 Qoder 模型及其计费倍率（如 **`Auto · Standard · 0.3×`**、**`Efficient · 0×`**）；
+   - `Auto` 优先选用目录中的自动档位或默认模型，缺失时依次选用 `Standard`、轻量档位或最低倍率的非机密可用模型；当历史会话保存的旧模型在当前账号不可用时，发消息前会自动对齐回退至可用模型并刷新菜单；
+   - 输入框底部实时显示当前会话的云端累计消耗（如 **`0.42 Credits`**），刷新、重启恢复会话均保留读数，分叉会话从自身首个快照开始独立统计。
+3. **多模态图片与历史分叉（Fork）**：
+   - 支持粘贴、拖入或选择 `PNG / JPEG / WebP / GIF`（每次最多 60 张、总计 ≤ 32 MiB；单张 > 2 MiB 或单次内联累计 > 10 MiB 时自动切换 Qoder Files API 上传 `file_id`）；
+   - 点击任意历史消息「分叉（Fork）」会创建全新的独立云端会话，并仅在确认尚未投递首条消息时安全注入分叉点之前的对话上下文。
+
+---
+
+## 三、系统架构与核心协议设计
+
+![系统分层与手脑分离总体架构](./docs/images/architecture-overview.svg)
+
+### 1. 三层架构边界
+
+1. **本地交互与会话宿主层（`@deepseek-ai/dsh-base` + Web / Desktop 前端壳）**
+   - Web 工作台与桌面端共享同一套单进程 Cordis 服务容器，完整保留 `dsh-session` 本地 JSONL 事件账本、`ui-tool` 工具卡片、`ui-jobs` 后台任务面板与历史节点分叉。
+   - 前端注入脚本（[`src/web.ts`](./src/web.ts) + [`src/model-picker.ts`](./src/model-picker.ts)）在浏览器侧按会话预设实时过滤模型目录，并在输入框底部挂载会话级 `Credits` 计量组件。
+2. **内核驱动与协议桥接层（`@qoder-ai/dsh-agent-qoder-cloud-agents`）**
+   - 通过 `ctx.agents.setFactory` 注册统一 `QoderCloudAgentLoop`，在同一进程内同时承载两个 Qoder 预设与全部 DSH 原生预设（无预设标记的旧原生历史会话在恢复或冷分叉时自动切回 `standard`，绝不误路由至云端）。
+   - 负责宿主 `ctx.tools` 到云端 `type: "custom"` 工具契约的 Schema 归一化、保留工具名双向编解码、步间 SHA-256 指纹热更、SSE `event_deltas` 增量投影与崩溃回执对账。
+3. **云端控制面 × 本机执行面（手脑分离）**
+   - **云端大脑**：两个 Qoder 预设共用 `{"type": "self_hosted"}` 环境与禁用内置工具集（`agent_toolset_20260401.default_config.enabled = false`）的基座 Agent，零云容器开销；仅 `qoder-chat` 会话在会话级通过 `enabled_tools` 精确开启 `['WebSearch', 'WebFetch']` 并做响应快照反向校验。
+   - **本机双手**：当云端模型发出 `agent.custom_tool_use` 并进入 `requires_action` 挂起态时，由本机 `ctx.tools.execute` 在宿主机直接执行，完整经过 `dsh-sandbox-policy` 路径围栏与 `ui-approval` 弹窗审批。
+
+### 2. 单轮会话、Custom Tool 回环与容错时序
+
+![单轮对话、本地 Custom Tool 回环与动态热更新时序](./docs/images/turn-tool-lifecycle.svg)
+
+- **三段式会话契约与先订阅后投递**：
+  1. `POST /sessions`：绑定 `self_hosted` `environment_id` 与 `baseAgentId`，拿到远端 ID 后立即通过 `onCreated` 落盘本地绑定记录；
+  2. `POST /sessions/{id}`（携带 `x-qoder-beta: session-agent-patch-2026-07-21`）：写入当前会话的 `model`、`system` 与预设工具集，并严格校验服务端返回的快照；
+  3. 先打开 `GET /sessions/{id}/events/stream`（启用 `event_deltas: ['agent.message', 'agent.thinking']`）确认 HTTP 流握手就绪，再调用 `POST /sessions/{id}/events` 投递 `user.message` 或 `user.custom_tool_result`，彻底消除首包竞态漏事件窗口。
+- **SHA-256 指纹步间按需热更**：每个推理 Step 启动前收集最新 `(model, reasoningEffort, systemPrompt, customTools, webOnly)` 计算 SHA-256 指纹；仅在进出 `Plan` 模式、动态加载 Skill 或切换模型档位导致指纹变化时才发起 `POST /sessions/{id}` 热更。
+- **保留工具名 `local__*` 双向透明编解码**：Qoder 服务端禁止客户端 `custom` 工具使用内置保留名（如 `bash`、`read`、`WebSearch`、`advisor`、`VideoGen`、`video_gen` 等 19 个大小写不敏感名称）及 `mcp__` 前缀。[`src/tools-bridge.ts`](./src/tools-bridge.ts) 出向自动编码为 `local__<name>`（并对字面量 `local__` 前缀做对称转义），[`src/event-projector.ts`](./src/event-projector.ts) 入向自动解码还原；遇到未知或已卸载工具时兜底回传 `is_error: true`，防止云端会话死锁在 `requires_action`。
+- **幂等回执账本与断点续连**：[`src/remote-delivery.ts`](./src/remote-delivery.ts) 在本地会话事件流中持久化远端绑定、待回传工具结果及幂等键；进程崩溃或网络中断重启后，先通过 `listSessionEvents` 核对远端回执，未送达时复用原幂等键补发、已送达则直接跳过，绝不重复执行有副作用的本机工具。
+
+### 3. 原生插件生态兼容矩阵
+
+| 能力域 / 上游包 | 兼容状态 | 运行机制说明 |
+| --- | :---: | --- |
+| 工作台 UI / 文件树 / 内置终端 / 文档预览 / Git 变更卡片 | ✅ 原生支持 | 直接读写本机 `cwd` 文件系统并消费 `dsh-session` 标准事件流 |
+| 本机基础工具（`dsh-tool-bash` / `pwsh` / `fs` / `fs-search` / `jobs` / `document`） | ✅ 原生支持 | 经 `local__*` 双向编解码回环至本机 `ctx.tools.execute` 执行 |
+| 交互与治理工具（`dsh-tool-ask-user` / `todo` / `schedule` / `present`） | ✅ 原生支持 | 100% 复用原生交互问答卡片、待办列表与定时触发能力 |
+| 复合模式插件（`dsh-plan-mode`、`/goal`、`AGENTS.md`、`dsh-tool-skill`） | ✅ 原生支持 | 步间 SHA-256 指纹热更 `system` / `tools`，配合 `agent/turn-stopping` 多轮自驱 |
+| 子智能体协作（`dsh-tool-subagent` `spawn`、`dsh-agent-team`） | ✅ 原生支持 | 每个子智能体经 `ctx.agents.create()` 自动映射为独立云端 Session |
+| 本地与内网 MCP（`dsh-mcp-manager`）及安全审批（`dsh-sandbox-policy`） | ✅ 原生支持 | 宿主机直连本地 `stdio` 或企业内网 MCP，调用前强制经过本机权限审批 |
+| DSH 宿主层上下文压缩与 PTC 脚本编排 | ⛔ Qoder 预设未启用 | Qoder 预设由云端管理长上下文；原版 `Standard` / `PTC` 预设完整保留各自压缩与 PTC 能力 |
+
+---
+
+## 四、二次开发、测试与发版指南
+
+### 1. 源码目录与模块职责
+
+| 路径 | 核心职责 |
+| --- | --- |
+| [`cordis.patch.yml`](./cordis.patch.yml) | 声明式 Bundle 补丁：停用默认 `agent-loop`，保留原生 DeepSeek 适配器，注册 `qoder-local` 与 `qoder-chat` 预设 |
+| [`src/index.ts`](./src/index.ts) | `QoderCloudAgentLoop` 服务入口：多源凭据解析、客户端缓存、生命周期托管与 `AgentFactory` 注册 |
+| [`src/agent.ts`](./src/agent.ts) / [`src/inbox.ts`](./src/inbox.ts) / [`src/assistant-stream.ts`](./src/assistant-stream.ts) | `QoderCloudAgent` 回合/步骤状态机、消息队列、流式帧结算、并发工具调度与双向取消联动 |
+| [`src/client.ts`](./src/client.ts) | Qoder Cloud Agents SDK 封装：`self_hosted` 环境与基座 Agent 自动开通、`/models` 自动选模与 400 回退、三段式建连与 SSE 流 |
+| [`src/model-catalog.ts`](./src/model-catalog.ts) | `ctx.llm` 模型目录适配器：同步 `/models`、计算倍率标签、对齐失效持久化模型选择及辅助单轮流式兜底 |
+| [`src/preset-routing.ts`](./src/preset-routing.ts) / [`src/preset-model.ts`](./src/preset-model.ts) | Qoder 预设与原生预设的供应商准入守卫、双路独立模型记忆与无标记历史会话自动恢复 |
+| [`src/model-picker.ts`](./src/model-picker.ts) / [`src/web.ts`](./src/web.ts) / [`src/credits.ts`](./src/credits.ts) | 浏览器端按会话过滤模型选择器与输入框下方 `Credits` 累计用量投影渲染（构建为 `lib/model-picker.iife.js`） |
+| [`src/tools-bridge.ts`](./src/tools-bridge.ts) | 工具 JSON Schema 归一化、`local__*` 保留工具名双向编解码、128 项工具上限校验与会话状态 SHA-256 指纹 |
+| [`src/event-projector.ts`](./src/event-projector.ts) | SSE `event_deltas` 增量对齐、终态事件去重、游标失效历史回补及停止原因（`stop_reason`）映射 |
+| [`src/remote-delivery.ts`](./src/remote-delivery.ts) / [`src/runtime-context.ts`](./src/runtime-context.ts) | 本地-云端会话绑定持久化、工具回执幂等恢复与 `inspectRemoteSessionLineage` 分叉血缘隔离 |
+| [`src/managed-content.ts`](./src/managed-content.ts) | 用户消息与工具结果中的多模态图片预算控制（内联 Base64 vs Qoder Files API 上传） |
+| [`src/bin.ts`](./src/bin.ts) | `qoder-harness` 运维 CLI（`up`、`status`、`down`、`web`、`install`、`doctor`） |
+| [`locale/zh.json`](./locale/zh.json) / [`locale/en.json`](./locale/en.json) | DSH 插件管理器 `meta.title` / `meta.description` 多语言元数据清单 |
+| [`tests/*.test.ts`](./tests) | 9 个单元与真实 Cordis + `dsh --dump-config` 集成测试套件（离线确定性运行，无需真实外网凭据） |
+
+### 2. 本地开发、构建与必过质量门禁
+
+任何代码、配置或文档改动在提交前必须通过以下全部 4 项检查：
 
 ```bash
-# 1. 安装依赖并执行全量校验
-npm install
-npm run check:naming && npm run typecheck && npm test && npm run build
+# 1. 安装严格锁定的依赖（锁文件必须仅包含公网 registry.npmjs.org 地址）
+npm ci
 
-# 2. 自检 dsh CLI 版本及 Qoder 凭据是否已配置（加 --require-pat 可在缺失令牌时返回非 0 退出码）
-npx qoder-harness doctor --require-pat
+# 2. 命名与锁文件规范门禁（严禁使用三字母缩写，详见 AGENTS.md）
+npm run check:naming
 
-# 3. 一键构建、安装至独立 qoder-web Profile、后台平滑重启并完成 HTTP 就绪探活（推荐，适合脚本与 Agent）
-npx qoder-harness up --port 3080
+# 3. TypeScript 严格类型检查
+npm run typecheck
 
-# 4. 查看后台运行 PID、端口健康状态与日志路径 / 停止后台服务
-npx qoder-harness status --port 3080
-npx qoder-harness down
+# 4. 构建产物（tsc 类型产物 + tsdown Node ESM 与浏览器 IIFE 打包 -> lib/）
+npm run build
 
-# （可选）若希望在当前终端前台附着运行并直接观察实时标准输出：
-npx qoder-harness web --port 3080
+# 5. 运行全量单元与 Cordis 集成测试
+npm test
 ```
 
-`status` 和 `down` 优先使用 `--port`，其次读取守护进程状态文件，缺省端口为 `3080`。状态文件丢失时，检查其他端口请显式传入 `--port`。`status` 可以通过监听进程识别运行中的同名配置，`down` 只会终止状态文件记录且进程命令与该配置匹配的守护进程。若端口仍被占用，`down` 返回非零退出码，请先核对监听进程的归属。
+本地端到端热更联调（使用独立 `DSH_HOME` 或独立 `qoder-web` Profile，不污染日常环境）：
 
-> **运维注意（配置或代码更新生效机制）**：修改 `~/.dsh/.env` 中的令牌/网关地址或改动仓库代码后，直接运行 **`npx qoder-harness up --port 3080`** 即可自动完成重新编译、覆盖安装与旧 `qoder-web` 进程平滑重启（后台日志默认写入 `~/.dsh/run/qoder-web.log`）。
+```bash
+# 一键编译 -> 打包覆盖安装至 qoder-web -> 平滑重启后台进程 -> HTTP 探活验收
+node ./lib/bin.js up --profile qoder-web --port 3180 --no-open
+node ./lib/bin.js status --profile qoder-web --port 3180
+```
 
-### 3. Mac / Windows 桌面客户端安装
+> 仓库内置 [`AGENTS.md`](./AGENTS.md)、[`CLAUDE.md`](./CLAUDE.md) 与 [`llms.txt`](./llms.txt) 自举规范。任何 Coding Agent 接手开发时应先阅读 [`AGENTS.md`](./AGENTS.md)，且**切勿在自动化回合中执行前台阻塞的 `qoder-harness web`**（始终使用非阻塞的 `up / status / down`）。
 
-1. 在仓库根目录执行 `npm pack`，生成 `qoder-ai-dsh-agent-qoder-cloud-agents-<version>.tgz`（或从 npm 下载 `@qoder-ai/dsh-agent-qoder-cloud-agents`）；
-2. 打开 DeepSeek Harness 桌面客户端，进入侧边栏 **「插件」→「安装插件」**，填入该 `.tgz` 文件的本机绝对路径；
-3. 重启桌面客户端后点击「新会话」，默认即选中 **「Qoder 本地工作区」**（`qoder-local`）预设。
+### 3. 核心架构不变量（修改代码前必读）
 
-### 4. 常见故障排查速查
+1. **命名策略（由 [`scripts/check-naming.mjs`](./scripts/check-naming.mjs) 强制拦截）**：源码、注释、文档、SVG、环境变量与提交说明中严禁出现由 Qoder Cloud Agents 首字母组成的三字母缩写；统一书写 `Qoder Cloud Agents`、`qoder-cloud-agents` 或 `QODER_CLOUD_AGENTS_`；`package-lock.json` 严禁混入内网镜像源 URL。
+2. **零云容器安全边界**：基座 Agent 必须在 `self_hosted` 环境上保持 `agent_toolset_20260401: { default_config: { enabled: false } }`；仅 `qoder-chat` 会话可在会话补丁上显式启用 `WebSearch` 与 `WebFetch` 且不得混入任何本地 `custom` 工具。
+3. **上游 `dsh` 升级 SOP**：扩大 `engines.dsh` 与 `peerDependencies` 兼容范围前，需在目标版 `dsh` 下实测 `--dump-config` 预设完整性、双路对话、无预设旧历史恢复与会话分叉。
+4. **自动化发版流水线（[`.github/workflows/publish.yml`](./.github/workflows/publish.yml)）**：升级 `package.json` 与 `package-lock.json` 版本号并合入 `main` 后，推送 `v<version>` Tag 或在 GitHub Actions 手动运行 **Publish to npm** 工作流，即可自动完成四道质量门禁、发布 `@qoder-ai/dsh-agent-qoder-cloud-agents` 至 npm（含 provenance 签名）并同步创建附带 `.tgz` 离线安装包的 GitHub Release。
+
+---
+
+## 五、常见故障排查速查
 
 | 现象 / 报错信息 | 根因定位 | 处理方式 |
-|---|---|---|
-| `Qoder Cloud Agents 401 api_error: invalid pt-token` | `~/.dsh/.env` 中的 PAT 已过期、拼写有误，或令牌与 `BASE_URL` 环境（生产 vs 测试）不匹配 | 在 [Qoder 控制台](https://qoder.com) 重新签发有效 PAT 更新至 `~/.dsh/.env`，并**重启** `qoder-harness up` |
-| 更新代码或 `.env` 后页面行为未变化 | 旧的 `dsh --profile qoder-web` 进程未重启，仍在内存中运行旧配置 | 直接执行 `npx qoder-harness up --port 3080`（自动编译安装并平滑替换同 Profile 旧进程） |
-| `Missing Qoder Cloud Agents Personal Access Token` | 未配置 `~/.dsh/.env` 且当前终端未导出令牌环境变量 | 运行 `npx qoder-harness doctor` 核对凭据检测结果，按提示配置 `QODER_CLOUD_AGENTS_PAT` |
-| 模型下拉框仅显示基础档位（`auto`） | 启动瞬间本机离线或 `/models` 请求超时，自动触发了内置离线目录回退 | 检查本机到 `api.qoder.com` 的 HTTPS 连通性后重启服务即可拉取完整远端模型列表 |
+| --- | --- | --- |
+| 安装提示 `与 DSH 0.2.x 不兼容（要求 engines.dsh >=0.3.0-rc.1 <=0.3.0-rc.4）` | 本机 `dsh` 版本过旧，或安装了超出已验证范围的预览版 | 执行 `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` 升级后重启 `dsh` |
+| `Qoder Cloud Agents 401 api_error: invalid pt-token` 或提示缺少 PAT | `~/.dsh/.env` 未配置有效令牌、令牌过期，或令牌与 `QODER_CLOUD_AGENTS_BASE_URL` 网关环境不匹配 | 在 [Qoder 控制台](https://qoder.com) 重新签发 PAT 更新至 `~/.dsh/.env`，并**重启后台 `dsh` 进程** |
+| 修改了 `~/.dsh/.env` 或升级插件后界面行为未更新 | 仅刷新了浏览器，后台 `dsh` 进程仍在内存中运行旧配置 | 重启 `dsh web` 进程，或执行 `npx qoder-harness up --port 3080` 平滑重启 |
+| 启动或选模时报 `'qoder-cloud-agents'` provider 冲突 | 同一 Profile 同时启用了本插件与 `@qoder-ai/dsh-qoder-cloud-agents` | 在「设置 → 插件」中停用其中一个，或用 `--profile qoder-web --port 3180` 分离运行 |
+| 模型下拉菜单仅显示无倍率的 `Auto` 占位项 | 启动瞬间本机离线或访问 `api.qoder.com` 超时，触发离线回退目录 | 检查本机到 `https://api.qoder.com/api/v1/cloud/models` 的 HTTPS 连通性后重试 |
+
+---
+
+## 许可证
+
+[MIT](./LICENSE)

@@ -86,7 +86,7 @@
 
   <!-- 2.1 POST events -->
   <line x1="548" y1="418" x2="1250" y2="418" stroke="#C2410C" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="411" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">4. POST /sessions/{id}/events (user.message + 可选 Fork 上下文 system.message)</text>
+  <text x="904" y="411" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">4. 先打开 SSE 流订阅，再 POST /sessions/{id}/events (user.message + 可选分叉上下文)</text>
 
   <!-- 2.2 SSE stream -->
   <line x1="1260" y1="452" x2="558" y2="452" stroke="#C2410C" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arrow-orange)"/>
