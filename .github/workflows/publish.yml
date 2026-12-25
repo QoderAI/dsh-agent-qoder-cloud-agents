@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   id-token: write # npm provenance / Trusted Publishing
 
 jobs:
@@ -33,6 +33,28 @@ jobs:
           PKG=$(node -p "require('./package.json').version")
           [ "v$PKG" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != v$PKG"; exit 1; }
 
-      - run: npm publish
+      - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          PKG=$(node -p "require('./package.json').version")
+          PUBLISHED=$(npm view "${NAME}@${PKG}" version --registry=https://registry.npmjs.org 2>/dev/null || true)
+          if [ "${PUBLISHED}" = "${PKG}" ]; then
+            echo "${NAME}@${PKG} is already published on npm; skipping npm publish."
+          else
+            npm publish
+          fi
+
+      - name: Publish GitHub Release with tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          TAG="v${PKG}"
+          TGZ=$(npm pack --quiet | tail -n 1)
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${TGZ}" --clobber
+          else
+            gh release create "${TAG}" "${TGZ}" --title "${TAG}" --generate-notes --target "${GITHUB_SHA}"
+          fi
