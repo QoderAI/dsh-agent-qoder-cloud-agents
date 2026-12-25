@@ -3,8 +3,10 @@ import { isQoderPreset } from './preset-routing.ts'
 
 const dock = 'conversation.composer.dock'
 const inputLeft = 'conversation.input.left'
+const headerUtilities = 'conversation.session.header.utilities'
 const stat = 'qoder-cloud-agents-credits'
 const handoffSlotId = 'qoder-cloud-agents-handoff'
+const handoffHeaderSlotId = 'qoder-cloud-agents-handoff-header'
 
 interface HandoffView {
   readonly mode: 'local' | 'cloud'
@@ -75,7 +77,7 @@ function factory(require: LoadReact) {
     const inputSlice = props.useInput ? props.useInput(s => ({ draft: s.draft, phase: s.phase })) : { draft: '', phase: 'plain' }
     const agentStatus = props.useConversation ? props.useConversation(s => s.status ?? 'idle') : 'idle'
 
-    if (preset !== 'qoder-local' || !props.inputActions) return null
+    if ((preset !== 'qoder-local' && handoff?.mode !== 'cloud') || !props.inputActions) return null
 
     const busy = inputSlice.phase !== 'plain' || agentStatus === 'running'
     const mode = handoff?.mode ?? 'local'
@@ -167,7 +169,10 @@ function factory(require: LoadReact) {
       onClick: () => triggerCommand('cloud', true),
       style: {
         ...baseButtonStyle,
-        color: 'var(--dsw-alias-label-secondary)',
+        borderColor: 'rgba(194, 65, 12, 0.38)',
+        background: 'rgba(255, 247, 237, 0.65)',
+        color: '#C2410C',
+        fontWeight: 600,
       },
     }, '☁️ 转云端继续')
   }
@@ -181,6 +186,9 @@ function factory(require: LoadReact) {
       }, Credits))
       ctx.slots.inject(inputLeft, () => ctx.slots.register({
         name: inputLeft, id: handoffSlotId, order: 10,
+      }, HandoffControls))
+      ctx.slots.inject(headerUtilities, () => ctx.slots.register({
+        name: headerUtilities, id: handoffHeaderSlotId, order: 1,
       }, HandoffControls))
     },
   }
