@@ -1,110 +1,161 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="100%" height="100%" role="img" aria-labelledby="arch-title arch-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
-  <title id="arch-title">系统分层与手脑分离架构</title>
-  <desc id="arch-desc">展示本机 DeepSeek Harness 宿主层、QoderCloudAgentLoop 内核驱动桥接层，以及云端推理控制面与本机工具执行面的三栏拓扑关系。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 668" width="100%" height="100%" role="img" aria-labelledby="arch-title arch-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <title id="arch-title">系统分层与手脑分离总体架构</title>
+  <desc id="arch-desc">展示原版预设直连链路与 Qoder Cloud Agents 云端控制面接入本机单进程 DeepSeek Harness 宿主的整体分层拓扑。</desc>
 
   <defs>
-    <linearGradient id="arch-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1E3A8A"/>
-      <stop offset="50%" stop-color="#4F46E5"/>
-      <stop offset="100%" stop-color="#0F766E"/>
-    </linearGradient>
-    <marker id="arch-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#4F46E5"/>
+    <marker id="arch-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#3B71CA" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="arch-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#C2410C"/>
+    <marker id="arch-arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#D98A4E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="arch-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0F766E"/>
+    <marker id="arch-arr-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#8E96A0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
+
+    <!-- Reusable Routing Tree Icon (32x25 centered at 0,0) -->
+    <g id="arch-icon-tree">
+      <rect x="-8" y="-14" width="16" height="7" rx="1.5" stroke-width="1.5" fill="none"/>
+      <line x1="0" y1="-7" x2="0" y2="-1" stroke-width="1.5"/>
+      <line x1="-12" y1="-1" x2="12" y2="-1" stroke-width="1.5"/>
+      <line x1="-12" y1="-1" x2="-12" y2="4" stroke-width="1.5"/>
+      <line x1="0" y1="-1" x2="0" y2="4" stroke-width="1.5"/>
+      <line x1="12" y1="-1" x2="12" y2="4" stroke-width="1.5"/>
+      <rect x="-16" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+      <rect x="-4" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+      <rect x="8" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+    </g>
+
+    <!-- Reusable 2.5D Server Stack Icon (36x28 centered at 0,0) -->
+    <g id="arch-icon-server" stroke="#94A3B8" stroke-width="1.4" fill="none" stroke-linejoin="round">
+      <polygon points="-18,-6 -10,-14 18,-14 10,-6"/>
+      <rect x="-18" y="-6" width="28" height="10"/>
+      <polyline points="10,-6 18,-14 18,-4 10,4"/>
+      <line x1="-13" y1="-1" x2="-4" y2="-1"/>
+      <circle cx="4" cy="-1" r="1" fill="#94A3B8"/>
+      <rect x="-18" y="4" width="28" height="10"/>
+      <polyline points="10,4 18,-4 18,6 10,14"/>
+      <line x1="-13" y1="9" x2="-4" y2="9"/>
+      <circle cx="4" cy="9" r="1" fill="#94A3B8"/>
+    </g>
+
+    <!-- Clip paths for 3px top accent cards -->
+    <clipPath id="arch-clip-cloud-a"><rect x="424" y="130" width="320" height="94" rx="8"/></clipPath>
+    <clipPath id="arch-clip-ing-a"><rect x="44" y="326" width="316" height="66" rx="8"/></clipPath>
+    <clipPath id="arch-clip-ing-b"><rect x="380" y="326" width="696" height="66" rx="8"/></clipPath>
   </defs>
 
-  <!-- Canvas -->
-  <rect width="1200" height="460" rx="16" fill="#FAF9F5"/>
-  <rect width="1200" height="6" fill="url(#arch-bar)"/>
+  <!-- Pure White Canvas -->
+  <rect width="1120" height="668" fill="#FFFFFF"/>
 
-  <!-- Header -->
-  <text x="44" y="48" font-size="24" font-weight="800" fill="#0F172A">三层架构拓扑：宿主壳 × 内核桥接 × 手脑分离执行</text>
-  <text x="44" y="74" font-size="13.5" fill="#64748B">零源码 Fork 叠合（cordis.patch.yml）：本地宿主进程通过单向 HTTPS / SSE 连接云端推理，工具回环本机执行</text>
+  <!-- ==================== TOP LEFT: DSH NATIVE ROUTE ==================== -->
+  <rect x="20" y="20" width="364" height="222" rx="14" fill="none" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5,5"/>
+  <text x="202" y="50" font-size="16" font-weight="600" fill="#1F2937" text-anchor="middle">DSH 原版预设入口</text>
 
-  <!-- Outer Single-Process Host Frame -->
-  <rect x="36" y="102" width="738" height="328" rx="18" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6,5"/>
-  <rect x="56" y="91" width="286" height="22" rx="11" fill="#0F172A"/>
-  <text x="199" y="106" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">本机单进程 Cordis 宿主（Web / 桌面端共享）</text>
+  <rect x="44" y="68" width="316" height="122" rx="10" fill="#F2F7FD" stroke="#3B71CA" stroke-width="1.5"/>
+  <use href="#arch-icon-tree" x="76" y="94" stroke="#3B71CA"/>
+  <text x="202" y="134" font-size="16" font-weight="600" fill="#1F2937" text-anchor="middle">DeepSeek / 第三方模型供应商</text>
+  <text x="202" y="158" font-size="13.5" fill="#6B7280" text-anchor="middle">Standard · PTC · Chat · Minimal</text>
 
-  <!-- ==================== ZONE 01: DSH HOST ==================== -->
-  <rect x="52" y="124" width="310" height="290" rx="14" fill="#F5F9FF" stroke="#BFDBFE" stroke-width="1.4"/>
-  <rect x="70" y="142" width="32" height="22" rx="5" fill="#1E3A8A"/>
-  <text x="86" y="157" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">01</text>
-  <text x="112" y="158" font-size="15.5" font-weight="800" fill="#0F172A">本地交互与会话宿主</text>
+  <text x="202" y="218" font-size="13" fill="#6B7280" text-anchor="middle">保留原有直连规则 · 不消耗 Qoder Credits</text>
 
-  <g font-size="13" font-weight="700" fill="#0F172A">
-    <rect x="70" y="180" width="274" height="62" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
-    <text x="86" y="205">Web / 桌面端工作台 UI</text>
-    <text x="86" y="226" font-size="11.5" font-weight="400" fill="#475569">按预设过滤模型选择器 · 底栏累计 Credits</text>
+  <!-- ==================== TOP RIGHT: QODER CLOUD CONTROL PLANE ==================== -->
+  <rect x="404" y="20" width="696" height="222" rx="14" fill="none" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5,5"/>
 
-    <rect x="70" y="254" width="274" height="62" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
-    <text x="86" y="279">dsh-session 本地事件账本</text>
-    <text x="86" y="300" font-size="11.5" font-weight="400" fill="#475569">JSONL 持久化 · 断点续接 · 历史分叉</text>
+  <rect x="424" y="36" width="656" height="66" rx="10" fill="#FDF6EE" stroke="#D98A4E" stroke-width="1.4"/>
+  <use href="#arch-icon-tree" x="548" y="70" stroke="#D98A4E"/>
+  <text x="582" y="64" font-size="16" font-weight="600" fill="#1F2937">Qoder Cloud Agents 云端控制面</text>
+  <text x="582" y="86" font-size="13.5" fill="#6B7280">api.qoder.com · 实时 /models 选模 · 长上下文托管 · Credits 计量</text>
 
-    <rect x="70" y="328" width="274" height="62" rx="10" fill="#FFFFFF" stroke="#DBEAFE"/>
-    <text x="86" y="353">cordis.patch.yml 声明式装配</text>
-    <text x="86" y="374" font-size="11.5" font-weight="400" fill="#475569">注册双 Qoder 预设 · 保留原版全部预设</text>
+  <!-- Orthogonal Split Connectors -->
+  <line x1="752" y1="102" x2="752" y2="115" stroke="#D98A4E" stroke-width="1.6"/>
+  <path d="M 752 115 H 584 V 126" fill="none" stroke="#D98A4E" stroke-width="1.6" marker-end="url(#arch-arr-amber)"/>
+  <path d="M 752 115 H 920 V 126" fill="none" stroke="#8E96A0" stroke-width="1.6" marker-end="url(#arch-arr-gray)"/>
+
+  <!-- Branch A: Default self_hosted -->
+  <g clip-path="url(#arch-clip-cloud-a)">
+    <rect x="424" y="130" width="320" height="94" rx="8" fill="#FDF6EE"/>
+    <rect x="424" y="130" width="320" height="3.5" fill="#D98A4E"/>
   </g>
-
-  <!-- Connector 01 <-> 02 -->
-  <line x1="364" y1="268" x2="416" y2="268" stroke="#4F46E5" stroke-width="2.2" marker-start="url(#arch-indigo)" marker-end="url(#arch-indigo)"/>
-
-  <!-- ==================== ZONE 02: KERNEL DRIVER ==================== -->
-  <rect x="420" y="124" width="338" height="290" rx="14" fill="#F8F6FF" stroke="#C4B5FD" stroke-width="1.4"/>
-  <rect x="438" y="142" width="32" height="22" rx="5" fill="#4F46E5"/>
-  <text x="454" y="157" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">02</text>
-  <text x="480" y="158" font-size="15.5" font-weight="800" fill="#0F172A">内核驱动桥接层（本插件）</text>
-
-  <g font-size="13" font-weight="700" fill="#0F172A">
-    <rect x="438" y="180" width="302" height="62" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
-    <text x="454" y="205">QoderCloudAgentLoop 状态机</text>
-    <text x="454" y="226" font-size="11.5" font-weight="400" fill="#475569">主会话与子代理编排 · 双向取消 · 回执对账</text>
-
-    <rect x="438" y="254" width="302" height="62" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
-    <text x="454" y="279">ToolsBridge 协议转换</text>
-    <text x="454" y="300" font-size="11.5" font-weight="400" fill="#475569">local__* 双向编解码 · SHA-256 指纹步间热更</text>
-
-    <rect x="438" y="328" width="302" height="62" rx="10" fill="#FFFFFF" stroke="#DDD6FE"/>
-    <text x="454" y="353">EventProjector &amp; 模型目录</text>
-    <text x="454" y="374" font-size="11.5" font-weight="400" fill="#475569">SSE 增量对齐 · /models 同步与失效回退</text>
+  <text x="584" y="152" font-size="12.5" fill="#6B7280" text-anchor="middle">日常默认（0 ms 免容器）</text>
+  <g transform="translate(584, 177) scale(0.84)">
+    <use href="#arch-icon-tree" stroke="#D98A4E"/>
   </g>
+  <text x="584" y="210" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">self_hosted 手脑分离会话</text>
 
-  <!-- Connector 02 <-> 03A -->
-  <line x1="760" y1="184" x2="846" y2="184" stroke="#C2410C" stroke-width="2.2" marker-start="url(#arch-orange)" marker-end="url(#arch-orange)"/>
-  <text x="803" y="174" font-family="Menlo, monospace" font-size="10.5" font-weight="700" fill="#C2410C" text-anchor="middle">HTTPS+SSE</text>
+  <!-- Branch B: Cloud Sandbox / Chat -->
+  <rect x="760" y="130" width="320" height="94" rx="8" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.3"/>
+  <text x="920" y="152" font-size="12.5" fill="#6B7280" text-anchor="middle">合盖接力或纯联网问答</text>
+  <g transform="translate(920, 176) scale(0.76)">
+    <use href="#arch-icon-server"/>
+  </g>
+  <text x="920" y="210" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">cloud 托管沙箱 · Qoder Chat</text>
 
-  <!-- Connector 02 <-> 03B -->
-  <line x1="760" y1="354" x2="846" y2="354" stroke="#0F766E" stroke-width="2.2" marker-start="url(#arch-teal)" marker-end="url(#arch-teal)"/>
-  <text x="803" y="344" font-family="Menlo, monospace" font-size="10.5" font-weight="700" fill="#0F766E" text-anchor="middle">ctx.tools</text>
+  <!-- ==================== INTER-LAYER CONNECTORS ==================== -->
+  <line x1="202" y1="250" x2="202" y2="278" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#arch-arr-blue)"/>
+  <text x="214" y="269" font-size="14" font-weight="500" fill="#1F2937">原链路直通</text>
 
-  <!-- ==================== ZONE 03A: CLOUD BRAIN ==================== -->
-  <rect x="850" y="102" width="306" height="148" rx="14" fill="#FFFBF5" stroke="#FDBA74" stroke-width="1.5"/>
-  <rect x="868" y="120" width="40" height="22" rx="5" fill="#C2410C"/>
-  <text x="888" y="135" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">03A</text>
-  <text x="918" y="136" font-size="15" font-weight="800" fill="#0F172A">大脑 · Qoder Cloud Agents</text>
+  <line x1="584" y1="250" x2="584" y2="278" stroke="#D98A4E" stroke-width="1.6" marker-end="url(#arch-arr-amber)"/>
+  <text x="596" y="269" font-size="14" font-weight="500" fill="#1F2937">HTTPS 出向 + SSE 流式桥接</text>
 
-  <rect x="868" y="156" width="270" height="76" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
-  <text x="884" y="182" font-size="13" font-weight="700" fill="#0F172A">self_hosted 免容器推理会话</text>
-  <text x="884" y="204" font-size="11.5" fill="#475569">长上下文托管 · custom_tool_use 挂起</text>
-  <text x="884" y="221" font-size="11.5" fill="#9A3412">Qoder Chat 仅开启云端 WebSearch/Fetch</text>
+  <!-- ==================== MAIN HOST ZONE: SINGLE-PROCESS DSH ==================== -->
+  <rect x="20" y="286" width="1080" height="314" rx="14" fill="none" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5,5"/>
+  <text x="44" y="313" font-size="16" font-weight="600" fill="#1F2937">本机单进程 DeepSeek Harness 宿主</text>
+  <text x="1076" y="313" font-size="13.5" fill="#6B7280" text-anchor="end">cordis.patch.yml 声明式叠合 · Web / 桌面端共享</text>
 
-  <!-- Trust Boundary Line -->
-  <line x1="850" y1="266" x2="1156" y2="266" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="5,5"/>
+  <!-- Host Ingress A: Native Preset Router -->
+  <g clip-path="url(#arch-clip-ing-a)">
+    <rect x="44" y="326" width="316" height="66" rx="8" fill="#F2F7FD"/>
+    <rect x="44" y="326" width="316" height="3.5" fill="#3B71CA"/>
+  </g>
+  <text x="202" y="355" font-size="15.5" font-weight="600" fill="#1F2937" text-anchor="middle">原生预设路由守卫</text>
+  <text x="202" y="377" font-size="13" fill="#6B7280" text-anchor="middle">无标记旧历史自动切回 Standard</text>
 
-  <!-- ==================== ZONE 03B: LOCAL HANDS ==================== -->
-  <rect x="850" y="282" width="306" height="148" rx="14" fill="#F3FBF8" stroke="#6EE7B7" stroke-width="1.5"/>
-  <rect x="868" y="300" width="40" height="22" rx="5" fill="#0F766E"/>
-  <text x="888" y="315" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">03B</text>
-  <text x="918" y="316" font-size="15" font-weight="800" fill="#0F172A">手脚 · 宿主机直接执行面</text>
+  <!-- Host Ingress B: QoderCloudAgentLoop Driver -->
+  <g clip-path="url(#arch-clip-ing-b)">
+    <rect x="380" y="326" width="696" height="66" rx="8" fill="#FDF6EE"/>
+    <rect x="380" y="326" width="696" height="3.5" fill="#D98A4E"/>
+  </g>
+  <use href="#arch-icon-tree" x="488" y="360" stroke="#D98A4E"/>
+  <text x="522" y="355" font-size="15.5" font-weight="600" fill="#1F2937">QoderCloudAgentLoop 内核驱动（本插件）</text>
+  <text x="522" y="377" font-size="13" fill="#6B7280">local__* 保留名双向编解码 · SHA-256 指纹步间热更 · 端云接力与幂等对账</text>
 
-  <rect x="868" y="336" width="270" height="76" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
-  <text x="884" y="362" font-size="13" font-weight="700" fill="#0F172A">本机工作区 · 工具链 · 内网 MCP</text>
-  <text x="884" y="384" font-size="11.5" fill="#475569">Bash · FS · Git · Plan · /goal · Skills</text>
-  <text x="884" y="401" font-size="11.5" fill="#0F766E">强制经过 dsh-sandbox-policy 弹窗审批</text>
+  <!-- Converging Connectors into Shared Host Runtime -->
+  <path d="M 202 392 V 404 H 560" fill="none" stroke="#3B71CA" stroke-width="1.6"/>
+  <path d="M 728 392 V 404 H 560" fill="none" stroke="#D98A4E" stroke-width="1.6"/>
+  <line x1="560" y1="404" x2="560" y2="418" stroke="#8E96A0" stroke-width="1.6" marker-end="url(#arch-arr-gray)"/>
+
+  <!-- Inner Solid Host Runtime Container -->
+  <rect x="44" y="422" width="1032" height="162" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.4"/>
+  <text x="66" y="448" font-size="15.5" font-weight="600" fill="#1F2937">宿主机工具执行与工作台交互层</text>
+  <text x="1054" y="448" font-size="13" fill="#6B7280" text-anchor="end">零源码 Fork · 原版与 Qoder 预设共用</text>
+
+  <!-- Neutral Service Bus Strip -->
+  <rect x="64" y="460" width="992" height="28" rx="4" fill="#F3F4F6"/>
+  <text x="560" y="479" font-size="13.5" font-weight="500" fill="#374151" text-anchor="middle">ctx.tools.execute · dsh-sandbox-policy 路径围栏 · ui-approval 弹窗审批</text>
+
+  <!-- 3 Borderless Columns Inside Shared Runtime -->
+  <use href="#arch-icon-server" x="220" y="512"/>
+  <text x="220" y="543" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">本机编码与系统工具</text>
+  <text x="220" y="564" font-size="13" fill="#6B7280" text-anchor="middle">Bash · 文件读写检索 · Jobs · Office / CUA</text>
+
+  <use href="#arch-icon-server" x="560" y="512"/>
+  <text x="560" y="543" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">规划、自驱与内网扩展</text>
+  <text x="560" y="564" font-size="13" fill="#6B7280" text-anchor="middle">Plan 模式 · /goal · 本地 &amp; 内网 MCP · Skills</text>
+
+  <use href="#arch-icon-server" x="900" y="512"/>
+  <text x="900" y="543" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">前端工作台与端云接力</text>
+  <text x="900" y="564" font-size="13" fill="#6B7280" text-anchor="middle">预设选模过滤 · 累计 Credits · 端云接力胶囊</text>
+
+  <!-- ==================== BOTTOM PERSISTENCE FOOTER ==================== -->
+  <line x1="560" y1="600" x2="560" y2="626" stroke="#8E96A0" stroke-width="1.6" marker-end="url(#arch-arr-gray)"/>
+  <text x="572" y="618" font-size="13.5" font-weight="500" fill="#1F2937">宿主机本地访问</text>
+
+  <!-- Cylinder Storage Icon + Label -->
+  <g transform="translate(384, 648)" stroke="#94A3B8" stroke-width="1.5" fill="none">
+    <ellipse cx="0" cy="-9" rx="14" ry="4.5"/>
+    <path d="M -14 -9 V 7 C -14 9.5 -7.7 11.5 0 11.5 C 7.7 11.5 14 9.5 14 7 V -9"/>
+    <path d="M -14 -1 C -14 1.5 -7.7 3.5 0 3.5 C 7.7 3.5 14 1.5 14 -1"/>
+  </g>
+  <text x="412" y="653" font-size="14.5" font-weight="500" fill="#1F2937">本机代码工作区（含未提交脏改动） · ~/.dsh JSONL 会话账本 · 内网凭据</text>
 </svg>

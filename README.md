@@ -3,13 +3,13 @@
 [![npm version](https://img.shields.io/npm/v/@qoder-ai/dsh-agent-qoder-cloud-agents)](https://www.npmjs.com/package/@qoder-ai/dsh-agent-qoder-cloud-agents)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「大脑在云端 + 手脚在本机」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
+**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「大脑在云端 + 手脚在本机，合盖可一键接力上云」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（日常默认基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**；当需要合上电脑离开时，无需配置 Git 令牌即可将**含未提交脏改动的本机工作区一键转入云端沙箱续跑**，开盖归来后再按 SHA-256 三方合并安全拉回本机。
 
 ![大脑在云端思考规划，手脚在本机干活闯关](./docs/images/brain-in-cloud-hands-on-host.svg)
 
-| 解耦方式 | 云端沙箱冷启动 | 工具与 MCP 执行位置 | 原生 UI / 审批 / 插件兼容度 | 本机网络要求 |
+| 解耦方式 | 日常冷启动 | 执行面与端云接力 | 原生 UI / 审批 / 插件兼容度 | 本机网络要求 |
 | :---: | :---: | :---: | :---: | :---: |
-| **零源码 Fork**（`cordis.patch.yml`） | **0 ms**（`self_hosted` 免容器） | `qoder-local` 本机直接执行，`qoder-chat` 云端执行网页工具 | **100% 原生复用** | **仅需 HTTPS 出向 + SSE**（免公网入站） |
+| **零源码 Fork**（`cordis.patch.yml`） | **0 ms**（`self_hosted` 免容器） | 默认本机直跑；支持 **`☁️ 转云端继续` ⇄ `💻 拉回本地`** 一键接力 | **100% 原生复用** | **仅需 HTTPS 出向 + SSE**（免公网入站） |
 
 ---
 
@@ -17,7 +17,7 @@
 
 - [一、适用场景与插件选型](#一适用场景与插件选型)
 - [二、能力全景地图与 DSH 原生能力对比](#二能力全景地图与-dsh-原生能力对比)
-- [三、快速上手（安装、配置 PAT 与日常使用）](#三快速上手安装配置-pat-与日常使用)
+- [三、快速上手（安装、配置 PAT、日常使用与端云接力）](#三快速上手安装配置-pat日常使用与端云接力)
 - [四、系统架构与核心协议设计](#四系统架构与核心协议设计)
 - [五、二次开发、测试与发版指南](#五二次开发测试与发版指南)
 - [六、常见故障排查速查](#六常见故障排查速查)
@@ -29,20 +29,21 @@
 ### 1. 典型使用场景
 
 - **本地未提交代码的实时开发与单测闭环**：直接读写本机工作区尚未 `git commit` / `git push` 的代码，秒级运行本地测试与构建工具，无需配置代码仓库令牌（`QODER_GIT_TOKEN`）。
-- **企业内网与本地研发环境直连**：天然复用开发者本机 VPN、内网服务、本地数据库、Docker / OrbStack 容器、内网 CLI（如 `gh`、`kubectl`）以及本地 `stdio` / 内网 HTTP MCP Server，内网凭据无需上传云端。
+- **端 ⇄ 云无缝接力（合盖出门不中断，开盖合并回本机）**：在本地会话中途需要合上笔记本出门或开会时，一键点击 **`☁️ 转云端继续`**（或 `/handoff cloud`），携带未提交脏改动无缝切换到 Qoder 云端 Linux 沙箱独立续跑；归来点击 **`💻 拉回本地`**（或 `/handoff local`）将增量改动通过 SHA-256 三方冲突保护落盘回本机工作区，同一条对话与累计 `Credits` 全程不断。
+- **企业内网与本地研发环境直连**：本机模式下天然复用开发者本机 VPN、内网服务、本地数据库、Docker / OrbStack 容器、内网 CLI（如 `gh`、`kubectl`）以及本地 `stdio` / 内网 HTTP MCP Server，内网凭据无需上传云端。
 - **人机协同重构与长周期自驱**：完整保留 DeepSeek Harness 原生的文件树联动、权限审批弹窗、`Plan` 模式（先评审方案再解锁写操作）、`/goal` 多轮验证自驱、Skills 与子智能体（`subagent`）。
 - **多模态截图排障与架构图分析**：支持在输入框直接粘贴或拖拽 `PNG / JPEG / WebP / GIF` 图片（自动识别模型 `is_vl` 视觉能力并在内联 Base64 与 Files API 间分流），本地工作区工具也可回传图片供模型核验 UI。
 - **零本机暴露的安全联网问答（`Qoder Chat` 预设）**：仅启用 Qoder 云端原生 `WebSearch` 与 `WebFetch`，完全隔离本机文件系统与终端，无需额配第三方搜索 API Key 即可进行技术调研与文档检索。
 
 ### 2. Qoder 系列 DSH 插件选型对比
 
-| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） |
+| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[纯云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） |
 | --- | --- | --- |
-| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） |
-| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 |
-| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` |
+| **执行面位置** | **默认本机工作区直跑** + 支持按需**一键转云端沙箱 / 拉回本机** | 全程 Qoder 云端托管容器（`/data/workspace`） |
+| **代码同步方式** | 日常直改本地目录；转云端时自动打包脏工作区快照，回流时 SHA-256 三方增量合并 | 挂载远端 Git `origin`，改完推送新分支 |
+| **所需令牌** | **仅需 Qoder PAT**（端云接力亦无需 `QODER_GIT_TOKEN`） | Qoder PAT + `QODER_GIT_TOKEN` |
 | **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` |
-| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 |
+| **最佳定位** | **主力本地 IDE / 工作台交互式编码 + 移动办公合盖无缝接力** | 基于远端 Git 分支异步委派、自动推送远端分支的独立后台任务 |
 
 > **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
 
@@ -50,15 +51,16 @@
 
 ## 二、能力全景地图与 DSH 原生能力对比
 
-插件通过声明式 Bundle 叠合将两个 Qoder 预设（`qoder-local`、`qoder-chat`）与 DSH 原版预设（`Standard`、`PTC`、`Chat`、`Minimal`、`Cordis`）运行在**同一个宿主进程**中：日常编码在 `qoder-local` 下 **100% 复用 DSH 原生本地工具链与安全审批**，同时获得 Qoder 云端推理与计量能力；需要切回原版预设时无需卸载插件或重启服务。
+插件通过声明式 Bundle 叠合将两个 Qoder 预设（`qoder-local`、`qoder-chat`）与 DSH 原版预设（`Standard`、`PTC`、`Chat`、`Minimal`、`Cordis`）运行在**同一个宿主进程**中：日常编码在 `qoder-local` 下 **100% 复用 DSH 原生本地工具链与安全审批**，同时获得 Qoder 云端推理、Credits 计量与端云一键接力能力；需要切回原版预设时无需卸载插件或重启服务。
 
 ![能力全景地图：Qoder Cloud Agents 内核驱动 vs DeepSeek Harness 原生能力](./docs/images/capability-map.svg)
 
 | 能力域 / 具体能力 | DSH 原版预设<br>（`Standard` / `PTC` / `Chat`） | Qoder 本地工作区<br>（`qoder-local` · 默认） | Qoder Chat<br>（`qoder-chat`） | 实现机制与差异说明 |
 | --- | --- | --- | --- | --- |
+| **端云协同接力（合盖续跑 ⇄ 开盖回流）** | 不支持（本机合盖休眠后任务即挂起中断） | **✦ 云端增益**<br>`☁️ 转云端继续` · `🔄 同步进度` · `💻 拉回本地`（或 `/handoff`） | 纯云端联网问答（无需本地工作区） | 免 `git push` / 免 `QODER_GIT_TOKEN` 上传脏工作区快照至 `cloud` 沙箱独立执行；归来经 `DeliverArtifacts` 下载增量包做 SHA-256 三方合并，双端冲突另存 `*.qoder-cloud` |
 | **模型目录、推理档位与失效回退** | DeepSeek 账号 / API Key 或自定义第三方供应商 | **✦ 云端增益**<br>实时 `/models` + `Auto` + 推理档位（`Low..Max`） | **✦ 云端增益**<br>同 `qoder-local` | 按预设隔离模型菜单；历史会话持久化的模型在当前账号不可用时，发消息前自动对齐回退至可用档位 |
-| **计费可观测与会话标题生成** | 本地统计输入/输出 Tokens；`session-title-llm` 调 LLM 起标题 | **✦ 云端增益 / ⇄ 桥接替换**<br>菜单显示倍率（`0.3×` / `0×`），底栏显示会话累计 **`Credits`** | **✦ 云端增益 / ⇄ 桥接替换**<br>同 `qoder-local` | 累计 `Credits` 续聊保留、分叉独立统计；标题改用本地确定性生成，避免每开新会话额外创建云端 Session |
-| **本机 Shell、后台任务与文件读写检索** | `Standard / PTC` 启用 `bash / pwsh`、`jobs`、`fs`（含 `apply_patch`）、`fs-search`；`Chat` 禁用 | **✓ 100% 原生继承**<br>直接操作本机工作区（含未提交代码） | **安全隔离（禁用）**<br>零本机暴露 | `qoder-local` 经 `local__*` 双向编解码回环至本机 `ctx.tools.execute`（`fs` 固定 `applyPatch: false`，使用 `read / write / edit`） |
+| **计费可观测与会话标题生成** | 本地统计输入/输出 Tokens；`session-title-llm` 调 LLM 起标题 | **✦ 云端增益 / ⇄ 桥接替换**<br>菜单显示倍率（`0.3×` / `0×`），底栏显示会话累计 **`Credits`** | **✦ 云端增益 / ⇄ 桥接替换**<br>同 `qoder-local` | 累计 `Credits` 按远端 `sessionId` 分桶单调累加（跨端云多次接力自动汇总、分叉独立统计）；标题改用本地确定性生成 |
+| **本机 Shell、后台任务与文件读写检索** | `Standard / PTC` 启用 `bash / pwsh`、`jobs`、`fs`（含 `apply_patch`）、`fs-search`；`Chat` 禁用 | **✓ 100% 原生继承**<br>直接操作本机工作区（转云端期间切换至云沙箱内置工具集） | **安全隔离（禁用）**<br>零本机暴露 | 本机模式经 `local__*` 双向编解码回环至本机 `ctx.tools.execute`（`fs` 固定 `applyPatch: false`，使用 `read / write / edit`） |
 | **文档套件、产物展示、桌面操作与插件管理** | `dsh-tool-document`（Office / PDF）、`present`、`cua`、`plugin-manager` | **✓ 100% 原生继承** | **安全隔离（禁用）** | 宿主已挂载工具自动归一化为 `custom` 工具契约（单会话上限 **127 个**本机工具 + 1 个禁用的内置工具集声明） |
 | **规划与多轮自驱（`Plan`、`/goal`、`AGENTS.md`、`Skills`、`Todo`、`AskUser`）** | `Standard / PTC` 原生支持 | **✓ 100% 原生继承** | 仅纯对话问答 | 进出 `Plan` 模式或动态加载 `Skill` 时按 SHA-256 指纹步间热更云端 `system` 与工具表；完整派发 `agent/turn-stopping` 驱动 `/goal` 收敛 |
 | **MCP（本地 `stdio` / 企业内网）、子智能体、Team 与定时任务** | `dsh-mcp-manager`、`subagent`（`spawn` + `subagent-fork`）、`agent-team`、`schedule` | **✓ 原生继承（子代理走 `spawn`）** | **安全隔离（禁用）** | `mcp__*` 自动转义为 `local__mcp__*`，直连本机 VPN 与内网服务；每个 `spawn` 子智能体独立绑定云端 Session（停用进程内 `tool-subagent-fork`） |
@@ -69,7 +71,7 @@
 
 ---
 
-## 三、快速上手（安装、配置 PAT 与日常使用）
+## 三、快速上手（安装、配置 PAT、日常使用与端云接力）
 
 ### 1. 环境前置要求
 
@@ -133,16 +135,34 @@ chmod 600 ~/.dsh/.env
 ### 4. 日常使用说明
 
 1. **按会话切换预设（Preset）**：点击「新会话」，在发送首条消息前从预设菜单选择模式：
-   - **Qoder 本地工作区**（`qoder-local`，默认）：启用全部本机工具、MCP、Skills、`Plan` 模式、`/goal` 与安全审批；
+   - **Qoder 本地工作区**（`qoder-local`，默认）：启用全部本机工具、MCP、Skills、`Plan` 模式、`/goal`、安全审批与端云一键接力；
    - **Qoder Chat**（`qoder-chat`）：仅启用 Qoder 原生 `WebSearch` 与 `WebFetch` 联网问答，禁用一切本机文件与命令工具；
    - **原版预设（`Standard`、`PTC`、`Chat`、`Minimal`、`Cordis`）**：自动走你在 DSH 中配置的 DeepSeek 或第三方模型接口，不创建 Qoder 云端会话，也不消耗 Qoder Credits。
 2. **模型档位、Credits 倍率与自动回退**：
    - 输入框右下角模型菜单与 `/model` 按当前预设自动过滤：Qoder 预设仅展示当前账号可用的 Qoder 模型及其计费倍率（如 **`Auto · Standard · 0.3×`**、**`Efficient · 0×`**）；
    - `Auto` 优先选用目录中的自动档位或默认模型，缺失时依次选用 `Standard`、轻量档位或最低倍率的非机密可用模型；当历史会话保存的旧模型在当前账号不可用时，发消息前会自动对齐回退至可用模型并刷新菜单；
-   - 输入框底部实时显示当前会话的云端累计消耗（如 **`0.42 Credits`**），刷新、重启恢复会话均保留读数，分叉会话从自身首个快照开始独立统计。
+   - 输入框底部实时显示当前会话的云端累计消耗（如 **`0.42 Credits`**），跨端云接力、刷新或重启恢复会话均单调累计，分叉会话独立统计。
 3. **多模态图片与历史分叉（Fork）**：
    - 支持粘贴、拖入或选择 `PNG / JPEG / WebP / GIF`（每次最多 60 张、总计 ≤ 32 MiB；单张 > 2 MiB 或单次内联累计 > 10 MiB 时自动切换 Qoder Files API 上传 `file_id`）；
    - 点击任意历史消息「分叉（Fork）」会创建全新的独立云端会话，并仅在确认尚未投递首条消息时安全注入分叉点之前的对话上下文。
+
+### 5. 端 ⇄ 云无缝接力（合盖转云端继续 ⇄ 开盖拉回本地）
+
+![端云无缝接力：合盖转云端继续，开盖安全拉回本地](./docs/images/local-cloud-handoff.svg)
+
+在 **`Qoder 本地工作区`（`qoder-local`）** 会话中，**输入框左下角工具栏**与**会话顶栏右上角**均提供可视化的端云接力入口，同时支持在 Web、桌面端与 CLI 中使用 `/handoff` 斜杠命令：
+
+| 操作入口（Web / Desktop 按钮） | 等价斜杠命令 | 触发动作与行为说明 |
+| --- | --- | --- |
+| **`☁️ 转云端继续`** | `/handoff cloud [续跑任务说明]` | 打包当前本机工作区（含未提交脏改动）上传至 Qoder 云端 Linux 沙箱会话，注入本地对话摘要后立即在云端启动/继续执行；**看到切换提示后即可直接合上电脑盖子** |
+| **`🔄 同步进度`**（云端托管态显示） | `/handoff sync` | 电脑开盖唤醒或重连网络后，拉取并追平合盖离线期间云端沙箱产生的全部助手回复、工具轨迹与 `Credits` 消耗 |
+| **`💻 拉回本地`**（云端托管态显示） | `/handoff local [后续本机指令]` | 驱动云端沙箱导出相对上云基线的精确增量包（`DeliverArtifacts`），下载并在本机执行 **SHA-256 三方合并落盘**，无缝切回 `self_hosted` 本机执行模式 |
+| 会话顶栏 / 输入框胶囊状态标签 | `/handoff status` | 查看当前执行位置（`local` 或 `cloud`）、绑定的远端 `sessionId`、基线工作区路径与最近一次同步时间 |
+
+**工作区快照边界与安全合并保证**：
+- **免 Git 推送、零私密泄漏过滤**：打包器优先遵循 `git ls-files --cached --others --exclude-standard`（非 Git 目录自动退化为目录扫描），强制剔除 `.git`、`node_modules`、`dist`/`build`/`.next`/`target`、Python 虚拟环境、`.env` / `.env.*` 私密环境文件（保留 `.env.example` / `.env.sample` / `.env.template`）、大型归档与音视频文件（`.zip`、`.tgz`、`.mp4`、`.mov` 等）以及超过 **`256 KiB`** 的图片/PDF/字体等二进制静态资产（回流本机时这些本地资产原封不动保留）。
+- **明确配额上限**：单次快照最多 **`5,000` 个文件**、单源码文件 **≤ `8 MiB`**、未压缩累计 **≤ `96 MiB`**、Gzip 压缩归档 **≤ `28 MiB`**。
+- **三方冲突零覆盖保护**：每个上云文件均记录基线 `SHA-256` 清单。拉回本地时：若本机文件未在合盖期间被改动，直接应用云端新增/修改/删除；若同一路径在本机与云端**被同时修改且内容不同**，本机文件保持原样不动，云端修改版自动并排保存为 **`<原文件名>.qoder-cloud`** 并在会话中列出冲突清单供开发者比对。同时严格拦截路径穿越（`..`）、`.git/` 写入与符号链接逃逸。
 
 ---
 
@@ -154,25 +174,31 @@ chmod 600 ~/.dsh/.env
 
 1. **本地交互与会话宿主层（`@deepseek-ai/dsh-base` + Web / Desktop 前端壳）**
    - Web 工作台与桌面端共享同一套单进程 Cordis 服务容器，完整保留 `dsh-session` 本地 JSONL 事件账本、`ui-tool` 工具卡片、`ui-jobs` 后台任务面板与历史节点分叉。
-   - 前端注入脚本（[`src/web.ts`](./src/web.ts) + [`src/model-picker.ts`](./src/model-picker.ts)）在浏览器侧按会话预设实时过滤模型目录，并在输入框底部挂载会话级 `Credits` 计量组件。
+   - 前端注入脚本（[`src/web.ts`](./src/web.ts) + [`src/model-picker.ts`](./src/model-picker.ts)）在浏览器侧按会话预设实时过滤模型目录，并在输入框工具栏与会话顶栏挂载端云接力控件及会话级 `Credits` 计量组件。
 2. **内核驱动与协议桥接层（`@qoder-ai/dsh-agent-qoder-cloud-agents`）**
    - 通过 `ctx.agents.setFactory` 注册统一 `QoderCloudAgentLoop`，在同一进程内同时承载两个 Qoder 预设与全部 DSH 原生预设（无预设标记的旧原生历史会话在恢复或冷分叉时自动切回 `standard`，绝不误路由至云端）。
-   - 负责宿主 `ctx.tools` 到云端 `type: "custom"` 工具契约的 Schema 归一化、保留工具名双向编解码、步间 SHA-256 指纹热更、SSE `event_deltas` 增量投影与崩溃回执对账。
-3. **云端控制面 × 本机执行面（手脑分离）**
-   - **云端大脑**：两个 Qoder 预设共用 `{"type": "self_hosted"}` 环境与禁用内置工具集（`agent_toolset_20260401.default_config.enabled = false`）的基座 Agent，零云容器开销；仅 `qoder-chat` 会话在会话级通过 `enabled_tools` 精确开启 `['WebSearch', 'WebFetch']` 并做响应快照反向校验。
-   - **本机双手**：当云端模型发出 `agent.custom_tool_use` 并进入 `requires_action` 挂起态时，由本机 `ctx.tools.execute` 在宿主机直接执行，完整经过 `dsh-sandbox-policy` 路径围栏与 `ui-approval` 弹窗审批。
+   - 负责宿主 `ctx.tools` 到云端 `type: "custom"` 工具契约的 Schema 归一化、保留工具名双向编解码、步间 SHA-256 指纹热更、SSE `event_deltas` 增量投影、崩溃回执对账以及 `self_hosted ⇄ cloud` 端云工作区接力编排。
+3. **云端控制面 × 双模执行面（日常本机 0 ms 直跑 + 按需云沙箱托管）**
+   - **日常手脑分离（默认 `self_hosted`）**：两个 Qoder 预设共用 `{"type": "self_hosted"}` 环境与禁用内置工具集（`agent_toolset_20260401.default_config.enabled = false`）的基座 Agent，零云容器开销；仅 `qoder-chat` 会话在会话级通过 `enabled_tools` 精确开启 `['WebSearch', 'WebFetch']` 并做响应快照反向校验；`qoder-local` 的工具调用全部回环至宿主机 `ctx.tools.execute`，完整经过 `dsh-sandbox-policy` 路径围栏与 `ui-approval` 弹窗审批。
+   - **按需云端沙箱托管（显式 `/handoff cloud`）**：仅当开发者主动触发「转云端继续」时，驱动才为当前会话绑定托管 `cloud` 环境会话，开启云沙箱内置工具集（`agent_toolset_20260401`，`always_allow` 自闭环执行）并卸载全部宿主机 `custom` 工具，使云端容器在本机完全休眠断网后仍能独立完成编码与测试；触发「拉回本地」后立即归档云沙箱会话并切回 `self_hosted` 模式。
 
 ### 2. 单轮会话、Custom Tool 回环与容错时序
 
 ![单轮对话、本地 Custom Tool 回环与动态热更新时序](./docs/images/turn-tool-lifecycle.svg)
 
 - **三段式会话契约与先订阅后投递**：
-  1. `POST /sessions`：绑定 `self_hosted` `environment_id` 与 `baseAgentId`，拿到远端 ID 后立即通过 `onCreated` 落盘本地绑定记录；
+  1. `POST /sessions`：绑定目标 `environment_id` 与 `baseAgentId`，拿到远端 ID 后立即通过 `onCreated` 落盘本地绑定记录；
   2. `POST /sessions/{id}`（携带 `x-qoder-beta: session-agent-patch-2026-07-21`）：写入当前会话的 `model`、`system` 与预设工具集，并严格校验服务端返回的快照；
   3. 先打开 `GET /sessions/{id}/events/stream`（启用 `event_deltas: ['agent.message', 'agent.thinking']`）确认 HTTP 流握手就绪，再调用 `POST /sessions/{id}/events` 投递 `user.message` 或 `user.custom_tool_result`，彻底消除首包竞态漏事件窗口。
 - **SHA-256 指纹步间按需热更**：每个推理 Step 启动前收集最新 `(model, reasoningEffort, systemPrompt, customTools, webOnly)` 计算 SHA-256 指纹；仅在进出 `Plan` 模式、动态加载 Skill 或切换模型档位导致指纹变化时才发起 `POST /sessions/{id}` 热更。
 - **保留工具名 `local__*` 双向透明编解码**：Qoder 服务端禁止客户端 `custom` 工具使用内置保留名（如 `bash`、`read`、`WebSearch`、`advisor`、`VideoGen`、`video_gen` 等 19 个大小写不敏感名称）及 `mcp__` 前缀。[`src/tools-bridge.ts`](./src/tools-bridge.ts) 出向自动编码为 `local__<name>`（并对字面量 `local__` 前缀做对称转义），[`src/event-projector.ts`](./src/event-projector.ts) 入向自动解码还原；遇到未知或已卸载工具时兜底回传 `is_error: true`，防止云端会话死锁在 `requires_action`。
 - **幂等回执账本与断点续连**：[`src/remote-delivery.ts`](./src/remote-delivery.ts) 在本地会话事件流中持久化远端绑定、待回传工具结果及幂等键；进程崩溃或网络中断重启后，先通过 `listSessionEvents` 核对远端回执，未送达时复用原幂等键补发、已送达则直接跳过，绝不重复执行有副作用的本机工具。
+
+### 3. 端 ⇄ 云会话接力与增量回流协议
+
+- **单本地会话跨双模远端会话接棒**：由于 Qoder Cloud Managed API 的 `environment_id` 在单远端会话生命周期内不可原地变更，[`src/handoff-state.ts`](./src/handoff-state.ts) 在同一条本地 DSH JSONL 会话上维护持久化的 `HandoffTracker` 状态机与 `qoderCloudAgentsHandoff` 实时前端投影（分叉会话自动隔离），在切换执行面时携带 `<local-to-cloud-handoff>` / `<cloud-to-local-resumed>` 上下文摘要平滑切换底层绑定的远端 `sessionId`。
+- **自包含工作区注入与 `DeliverArtifacts` 增量回流**：[`src/handoff-workspace.ts`](./src/handoff-workspace.ts) 将本机快照归档与自包含的 Python 3 辅助脚本（`qoder-handoff.py`）经 Files API 挂载至云端容器 `/mnt/session/uploads/`；云端沙箱首步执行 `unpack` 解压工作区并记录基线清单，回流时执行 `export` 计算相对基线的精确新增/修改包与删除列表，通过内置 `DeliverArtifacts` 工具发出 `agent.artifact_delivered` 事件供本机下载校验与三方合并。
+- **跨会话单调 Credits 账本（`stateVersion: 2`）**：[`src/credits.ts`](./src/credits.ts) 按 `remoteSessionId` 分桶维护各远端会话的高水位累计快照，使 `本地 self_hosted → 云端沙箱 → 本地 self_hosted` 往返接力后的总 `Credits` 精确连续累加，同时向后兼容早期无作用域快照记录。
 
 ---
 
@@ -183,19 +209,20 @@ chmod 600 ~/.dsh/.env
 | 路径 | 核心职责 |
 | --- | --- |
 | [`cordis.patch.yml`](./cordis.patch.yml) | 声明式 Bundle 补丁：停用默认 `agent-loop`，保留原生 DeepSeek 适配器，注册 `qoder-local` 与 `qoder-chat` 预设 |
-| [`src/index.ts`](./src/index.ts) | `QoderCloudAgentLoop` 服务入口：多源凭据解析、客户端缓存、生命周期托管与 `AgentFactory` 注册 |
-| [`src/agent.ts`](./src/agent.ts) / [`src/inbox.ts`](./src/inbox.ts) / [`src/assistant-stream.ts`](./src/assistant-stream.ts) | `QoderCloudAgent` 回合/步骤状态机、消息队列、流式帧结算、并发工具调度与双向取消联动 |
-| [`src/client.ts`](./src/client.ts) | Qoder Cloud Agents SDK 封装：`self_hosted` 环境与基座 Agent 自动开通、`/models` 自动选模与 400 回退、三段式建连与 SSE 流 |
+| [`src/index.ts`](./src/index.ts) | `QoderCloudAgentLoop` 服务入口：多源凭据解析、客户端缓存、`/handoff` 命令挂载与 `AgentFactory` 注册 |
+| [`src/agent.ts`](./src/agent.ts) / [`src/inbox.ts`](./src/inbox.ts) / [`src/assistant-stream.ts`](./src/assistant-stream.ts) | `QoderCloudAgent` 回合/步骤状态机、端云接力编排（`handoffToCloud / syncCloudProgress / handoffToLocal`）、并发工具调度与取消联动 |
+| [`src/handoff-workspace.ts`](./src/handoff-workspace.ts) / [`src/handoff-state.ts`](./src/handoff-state.ts) / [`src/handoff-command.ts`](./src/handoff-command.ts) | 脏工作区快照打包过滤、云端 `qoder-handoff.py` 增量导出脚本、SHA-256 三方冲突保护落盘、持久化接力状态投影与 `/handoff` 命令 |
+| [`src/client.ts`](./src/client.ts) | Qoder Cloud Agents SDK 封装：`self_hosted` / `cloud` 环境管理、Files API 上传下载、`/models` 自动选模回退、三段式建连与 SSE 流 |
 | [`src/model-catalog.ts`](./src/model-catalog.ts) | `ctx.llm` 模型目录适配器：同步 `/models`、计算倍率标签、对齐失效持久化模型选择及辅助单轮流式兜底 |
 | [`src/preset-routing.ts`](./src/preset-routing.ts) / [`src/preset-model.ts`](./src/preset-model.ts) | Qoder 预设与原生预设的供应商准入守卫、双路独立模型记忆与无标记历史会话自动恢复 |
-| [`src/model-picker.ts`](./src/model-picker.ts) / [`src/web.ts`](./src/web.ts) / [`src/credits.ts`](./src/credits.ts) | 浏览器端按会话过滤模型选择器与输入框下方 `Credits` 累计用量投影渲染（构建为 `lib/model-picker.iife.js`） |
+| [`src/model-picker.ts`](./src/model-picker.ts) / [`src/web.ts`](./src/web.ts) / [`src/credits.ts`](./src/credits.ts) | 浏览器端按会话过滤模型选择器、输入框与顶栏端云接力交互胶囊及跨远端会话 `Credits` 累计投影（打包为 `lib/model-picker.iife.js`） |
 | [`src/tools-bridge.ts`](./src/tools-bridge.ts) | 工具 JSON Schema 归一化、`local__*` 保留工具名双向编解码、128 项工具上限校验与会话状态 SHA-256 指纹 |
-| [`src/event-projector.ts`](./src/event-projector.ts) | SSE `event_deltas` 增量对齐、终态事件去重、游标失效历史回补及停止原因（`stop_reason`）映射 |
+| [`src/event-projector.ts`](./src/event-projector.ts) | SSE `event_deltas` 增量对齐、云端内置工具与 `DeliverArtifacts` 产物事件投影、游标失效历史回补及 `stop_reason` 映射 |
 | [`src/remote-delivery.ts`](./src/remote-delivery.ts) / [`src/runtime-context.ts`](./src/runtime-context.ts) | 本地-云端会话绑定持久化、工具回执幂等恢复与 `inspectRemoteSessionLineage` 分叉血缘隔离 |
 | [`src/managed-content.ts`](./src/managed-content.ts) | 用户消息与工具结果中的多模态图片预算控制（内联 Base64 vs Qoder Files API 上传） |
 | [`src/bin.ts`](./src/bin.ts) | `qoder-harness` 运维 CLI（`up`、`status`、`down`、`web`、`install`、`doctor`） |
 | [`locale/zh.json`](./locale/zh.json) / [`locale/en.json`](./locale/en.json) | DSH 插件管理器 `meta.title` / `meta.description` 多语言元数据清单 |
-| [`tests/*.test.ts`](./tests) | 9 个单元与真实 Cordis + `dsh --dump-config` 集成测试套件（离线确定性运行，无需真实外网凭据） |
+| [`tests/*.test.ts`](./tests) | 10 个单元与真实 Cordis + `dsh --dump-config` + Python 3 端云归档往返集成测试套件（170 项离线确定性用例） |
 
 ### 2. 本地开发、构建与必过质量门禁
 
@@ -231,8 +258,8 @@ node ./lib/bin.js status --profile qoder-web --port 3180
 ### 3. 核心架构不变量（修改代码前必读）
 
 1. **命名策略（由 [`scripts/check-naming.mjs`](./scripts/check-naming.mjs) 强制拦截）**：源码、注释、文档、SVG、环境变量与提交说明中严禁出现由 Qoder Cloud Agents 首字母组成的三字母缩写；统一书写 `Qoder Cloud Agents`、`qoder-cloud-agents` 或 `QODER_CLOUD_AGENTS_`；`package-lock.json` 严禁混入内网镜像源 URL。
-2. **零云容器安全边界**：基座 Agent 必须在 `self_hosted` 环境上保持 `agent_toolset_20260401: { default_config: { enabled: false } }`；仅 `qoder-chat` 会话可在会话补丁上显式启用 `WebSearch` 与 `WebFetch` 且不得混入任何本地 `custom` 工具。
-3. **上游 `dsh` 升级 SOP**：扩大 `engines.dsh` 与 `peerDependencies` 兼容范围前，需在目标版 `dsh` 下实测 `--dump-config` 预设完整性、双路对话、无预设旧历史恢复与会话分叉。
+2. **默认零云容器与显式沙箱接力边界**：基座 Agent 必须在 `self_hosted` 环境上保持 `agent_toolset_20260401: { default_config: { enabled: false } }`；`qoder-chat` 会话仅可在会话补丁上显式启用 `WebSearch` 与 `WebFetch` 且不得混入任何本地 `custom` 工具；仅当用户在 `qoder-local` 中显式触发 `/handoff cloud` 时，才切换至独立的托管 `cloud` 环境会话启用内置沙箱工具集并同时清空本地 `custom` 工具定义。
+3. **上游 `dsh` 升级 SOP**：扩大 `engines.dsh` 与 `peerDependencies` 兼容范围前，需在目标版 `dsh` 下实测 `--dump-config` 预设完整性、双路对话、端云往返接力、无预设旧历史恢复与会话分叉。
 4. **自动化发版流水线（[`.github/workflows/publish.yml`](./.github/workflows/publish.yml)）**：升级 `package.json` 与 `package-lock.json` 版本号并合入 `main` 后，推送 `v<version>` Tag 或在 GitHub Actions 手动运行 **Publish to npm** 工作流，即可自动完成四道质量门禁、发布 `@qoder-ai/dsh-agent-qoder-cloud-agents` 至 npm（含 provenance 签名）并同步创建附带 `.tgz` 离线安装包的 GitHub Release。
 
 ---
@@ -245,6 +272,7 @@ node ./lib/bin.js status --profile qoder-web --port 3180
 | `Qoder Cloud Agents 401 api_error: invalid pt-token` 或提示缺少 PAT | `~/.dsh/.env` 未配置有效令牌、令牌过期，或令牌与 `QODER_CLOUD_AGENTS_BASE_URL` 网关环境不匹配 | 在 [Qoder 控制台](https://qoder.com) 重新签发 PAT 更新至 `~/.dsh/.env`，并**重启后台 `dsh` 进程** |
 | 修改了 `~/.dsh/.env` 或升级插件后界面行为未更新 | 仅刷新了浏览器，后台 `dsh` 进程仍在内存中运行旧配置 | 重启 `dsh web` 进程，或执行 `npx qoder-harness up --port 3080` 平滑重启 |
 | 启动或选模时报 `'qoder-cloud-agents'` provider 冲突 | 同一 Profile 同时启用了本插件与 `@qoder-ai/dsh-qoder-cloud-agents` | 在「设置 → 插件」中停用其中一个，或用 `--profile qoder-web --port 3180` 分离运行 |
+| 点击 `☁️ 转云端继续` 提示工作区文件数或体积超出上限 | 工作区中存在未被 `.gitignore` 忽略的自建编译产物或超大临时数据目录（超出 `5,000` 文件或 `96 MiB` 源码累计上限） | 将临时产物或大体积数据目录加入项目 `.gitignore` 后重新点击 `☁️ 转云端继续` |
 | 模型下拉菜单仅显示无倍率的 `Auto` 占位项 | 启动瞬间本机离线或访问 `api.qoder.com` 超时，触发离线回退目录 | 检查本机到 `https://api.qoder.com/api/v1/cloud/models` 的 HTTPS 连通性后重试 |
 
 ---

@@ -19,6 +19,7 @@ import {
   type ManagedAgentsSessionAgentUpdateParam,
   type ManagedAgentsStreamSessionEventsUnion,
   type ModelInfo,
+  type SessionNewParamsResourceUnion,
   type SessionUpdateParams,
 } from 'qoder-cloud-agents-sdk/managed'
 import { ProviderRequestId, type LlmFailure } from '@deepseek-ai/dsh-llm'
@@ -27,8 +28,11 @@ import {
   BUILTIN_AGENT_TOOLSET_TYPE,
   DEFAULT_BASE_AGENT_NAME,
   DEFAULT_BASE_URL,
+  DEFAULT_CLOUD_ENV_ID_KEYS,
+  DEFAULT_CLOUD_ENV_NAME,
   DEFAULT_MODEL_ID,
   DEFAULT_SELF_HOSTED_ENV_NAME,
+  PREFERRED_CLOUD_ENV_NAMES,
 } from './constants.ts'
 
 /** Normalized API error surfaced by Qoder Cloud Agents calls. */
@@ -61,10 +65,27 @@ export interface QoderCloudAgentsClientOptions {
   readonly token: string
   readonly baseURL?: string
   readonly environmentId?: string
+  readonly cloudEnvironmentId?: string
   readonly baseAgentId?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly fetch?: typeof fetch
   readonly maxRetries?: number
+}
+
+export interface CreateCloudSandboxSessionInput {
+  readonly model: string
+  readonly reasoningEffort?: string
+  readonly systemPrompt: string
+  readonly resources?: readonly SessionNewParamsResourceUnion[]
+  readonly onCreated?: (id: string, cloudEnvironmentId: string) => Promise<void>
+  readonly title?: string
+  readonly metadata?: Record<string, string>
+  readonly environmentVariables?: Record<string, string>
+}
+
+export interface UpdateCloudSandboxSessionAgentInput {
+  readonly model?: { readonly id: string; readonly effort?: string }
+  readonly systemPrompt?: string
 }
 
 export interface CreateKernelSessionInput {
@@ -186,14 +207,36 @@ export interface QoderCloudAgentsTransport {
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>
   /** Upload a large image for use as an image block, without mounting a Session resource. */
   uploadImage?(image: { data: Uint8Array; mediaType: string }, signal?: AbortSignal): Promise<string>
+  /** Upload a generic file (e.g. handoff workspace archive or helper script) for resource mounting. */
+  uploadFile?(file: { data: Uint8Array; name: string; mediaType?: string }, signal?: AbortSignal): Promise<string>
+  /** Download raw bytes of an uploaded or artifact-delivered file (`file_...`). */
+  downloadFile?(fileId: string, signal?: AbortSignal): Promise<Uint8Array>
+  /** Best-effort file deletion after handoff artifacts have been consumed. */
+  deleteFile?(fileId: string, signal?: AbortSignal): Promise<void>
   createKernelSession(input: CreateKernelSessionInput, signal?: AbortSignal): Promise<ManagedAgentsSession>
   updateKernelSessionAgent(
     sessionId: string,
     patch: UpdateKernelSessionAgentInput,
     signal?: AbortSignal,
   ): Promise<ManagedAgentsSession>
+  /** Create an autonomous cloud-container session (`agent_toolset_20260401` enabled) for laptop-closed handoff. */
+  createCloudSandboxSession?(
+    input: CreateCloudSandboxSessionInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession & { readonly cloudEnvironmentId: string }>
+  updateCloudSandboxSessionAgent?(
+    sessionId: string,
+    patch: UpdateCloudSandboxSessionAgentInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession>
   retrieveSession(sessionId: string, signal?: AbortSignal): Promise<ManagedAgentsSession>
-  verifyBinding?(sessionId: string, localId: string, signal: AbortSignal): Promise<void>
+  archiveSession?(sessionId: string, signal?: AbortSignal): Promise<void>
+  verifyBinding?(
+    sessionId: string,
+    localId: string,
+    signal: AbortSignal,
+    expectedEnvType?: 'self_hosted' | 'cloud',
+  ): Promise<void>
   sendEvents(
     sessionId: string,
     events: readonly ManagedAgentsEventParamsUnion[],
@@ -285,20 +328,35 @@ function checkTools(value: unknown, expected: readonly ManagedAgentsCustomToolPa
   }
 }
 
+function checkCloudSandboxTools(value: unknown): void {
+  if (!Array.isArray(value)) throw new Error('Missing Qoder cloud sandbox tool snapshot')
+  const builtins = value.filter(tool => tool.type === BUILTIN_AGENT_TOOLSET_TYPE)
+  if (builtins.length !== 1 || builtins[0].default_config?.enabled === false) {
+    throw new Error('The remote built-in toolset must be enabled for cloud sandbox handoff')
+  }
+  if (value.some(tool => tool.type === 'custom')) {
+    throw new Error('Cloud sandbox handoff session cannot expose host-dependent custom tools')
+  }
+}
+
 export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
   private autoId: string | undefined
   private catalogModels: readonly ModelInfo[] | undefined
   private readonly sdk: ManagedClient
   private cachedEnvironmentId: string | undefined
+  private cachedCloudEnvironmentId: string | undefined
   private cachedBaseAgentId: string | undefined
   private provisioningEnv: Promise<string> | undefined
+  private provisioningCloudEnv: Promise<string> | undefined
   private provisioningAgent: Promise<string> | undefined
 
   private readonly environmentId?: string
+  private readonly cloudEnvironmentId?: string
   private readonly baseAgentId?: string
 
   constructor(options: QoderCloudAgentsClientOptions) {
     this.environmentId = options.environmentId
+    this.cloudEnvironmentId = options.cloudEnvironmentId
     this.baseAgentId = options.baseAgentId
     this.sdk = new ManagedClient({
       pat: options.token,
@@ -348,6 +406,61 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     }
     if (status !== 'ready') throw new Error('The uploaded image is not ready for use.')
     return id
+  }
+
+  async uploadFile(
+    { data, name, mediaType = 'application/octet-stream' }: { data: Uint8Array; name: string; mediaType?: string },
+    signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted()
+    if (!data.byteLength) throw new Error('Cannot upload an empty handoff file.')
+    const safeName = name.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 96) || 'handoff.bin'
+    const uploaded = await this.call(
+      signal,
+      () => this.sdk.files.upload({ file: { data, name: safeName, type: mediaType } }, postOptions(signal)),
+    )
+    const { id } = uploaded
+    if (typeof id !== 'string' || !/^file_[\w-]+$/.test(id)) {
+      throw new Error('Qoder did not return a valid file ID.')
+    }
+    if (uploaded.status !== undefined && uploaded.status !== 'ready') {
+      let status = uploaded.status
+      for (let i = 0; i < 8 && (status === 'processing' || status === 'pending'); i++) {
+        await sleep(Math.min(250 * 2 ** i, 2000), undefined, { signal }).catch(error => {
+          signal?.throwIfAborted()
+          throw error
+        })
+        const current = await this.call(
+          signal,
+          () => this.sdk.files.getMetadata(id, {}, { signal: signal ?? null }),
+        )
+        status = current.status ?? 'ready'
+      }
+      if (status !== 'ready') throw new Error(`Uploaded file ${id} is not ready (status: ${status}).`)
+    }
+    return id
+  }
+
+  async downloadFile(fileId: string, signal?: AbortSignal): Promise<Uint8Array> {
+    signal?.throwIfAborted()
+    const response = await this.call(
+      signal,
+      () => this.sdk.files.download(fileId, {}, { signal: signal ?? null }),
+    )
+    const arrayBuffer = await response.arrayBuffer()
+    return new Uint8Array(arrayBuffer)
+  }
+
+  async deleteFile(fileId: string, signal?: AbortSignal): Promise<void> {
+    await this.call(signal, async () => {
+      await this.sdk.files.delete(fileId, {}, postOptions(signal))
+    })
+  }
+
+  async archiveSession(sessionId: string, signal?: AbortSignal): Promise<void> {
+    await this.call(signal, async () => {
+      await this.sdk.sessions.archive(sessionId, {}, postOptions(signal))
+    })
   }
 
   private async resolveRequestedModel(
@@ -428,6 +541,52 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
       }
     })()
     return this.call(signal, () => this.provisioningEnv!)
+  }
+
+  async ensureCloudEnvironment(signal?: AbortSignal): Promise<string> {
+    if (this.cachedCloudEnvironmentId !== undefined) return this.cachedCloudEnvironmentId
+    this.provisioningCloudEnv ??= (async () => {
+      try {
+        const configuredId = this.cloudEnvironmentId
+          ?? DEFAULT_CLOUD_ENV_ID_KEYS.map(key => process.env[key]?.trim()).find(Boolean)
+        if (configuredId) {
+          const env = await this.sdk.environments.retrieve(configuredId, {}, { signal: signal ?? null })
+          if (env.archived_at || (env.config as { type?: string })?.type === 'self_hosted') {
+            throw new Error(`Configured cloud environment "${configuredId}" is archived or self_hosted`)
+          }
+          this.cachedCloudEnvironmentId = env.id
+          return env.id
+        }
+        const cloudEnvs: Array<{ id: string; name: string }> = []
+        for await (const env of this.sdk.environments.list({ limit: 100 }, { signal: signal ?? null })) {
+          const cfg = env.config as { type?: string } | null | undefined
+          if (!env.archived_at && cfg?.type !== 'self_hosted') {
+            cloudEnvs.push({ id: env.id, name: env.name })
+          }
+        }
+        for (const preferred of PREFERRED_CLOUD_ENV_NAMES) {
+          const hit = cloudEnvs.find(env => env.name === preferred)
+          if (hit !== undefined) {
+            this.cachedCloudEnvironmentId = hit.id
+            return hit.id
+          }
+        }
+        if (cloudEnvs.length > 0) {
+          this.cachedCloudEnvironmentId = cloudEnvs[0]!.id
+          return cloudEnvs[0]!.id
+        }
+        const created = await this.sdk.environments.create({
+          name: DEFAULT_CLOUD_ENV_NAME,
+          config: { type: 'cloud', networking: { type: 'unrestricted' } },
+          metadata: { source: 'dsh-agent-qoder-cloud-agents' },
+        }, postOptions(signal))
+        this.cachedCloudEnvironmentId = created.id
+        return created.id
+      } finally {
+        this.provisioningCloudEnv = undefined
+      }
+    })()
+    return this.call(signal, () => this.provisioningCloudEnv!)
   }
 
   async ensureBaseAgent(modelHint = DEFAULT_MODEL_ID, signal?: AbortSignal): Promise<string> {
@@ -576,20 +735,127 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     return updated
   }
 
+  async createCloudSandboxSession(
+    input: CreateCloudSandboxSessionInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession & { readonly cloudEnvironmentId: string }> {
+    const resolvedModel = await this.resolveRequestedModel(input.model, input.reasoningEffort, signal)
+    const [cloudEnvironmentId, baseAgentId] = await Promise.all([
+      this.ensureCloudEnvironment(signal),
+      this.ensureBaseAgent(resolvedModel.id, signal),
+    ])
+    const created = await this.call(signal, () => this.sdk.sessions.create({
+      environment_id: cloudEnvironmentId,
+      agent: baseAgentId,
+      ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.resources === undefined || input.resources.length === 0 ? {} : { resources: [...input.resources] }),
+      ...(input.environmentVariables === undefined ? {} : { environment_variables: input.environmentVariables }),
+      metadata: {
+        source: 'dsh-agent-qoder-cloud-agents',
+        execution_mode: 'cloud_handoff',
+        ...input.metadata,
+      },
+    }, postOptions(signal)))
+
+    await input.onCreated?.(created.id, cloudEnvironmentId)
+    const updated = await this.updateCloudSandboxSessionAgent(created.id, {
+      model: resolvedModel,
+      systemPrompt: input.systemPrompt,
+    }, signal)
+    return Object.assign(updated, { cloudEnvironmentId })
+  }
+
+  async updateCloudSandboxSessionAgent(
+    sessionId: string,
+    patch: UpdateCloudSandboxSessionAgentInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession> {
+    const agentPatch: ManagedAgentsSessionAgentUpdateParam = {
+      tools: [{
+        type: BUILTIN_AGENT_TOOLSET_TYPE,
+        default_config: { enabled: true, permission_policy: { type: 'always_allow' } },
+      }],
+    }
+    const resolvedModel = patch.model && await this.resolveRequestedModel(patch.model.id, patch.model.effort, signal)
+    let appliedModelId = resolvedModel?.id
+    if (resolvedModel) {
+      agentPatch.model = buildModelConfig(resolvedModel.id, resolvedModel.effort)
+    }
+    if (patch.systemPrompt !== undefined) {
+      agentPatch.system = patch.systemPrompt.length > 0 ? patch.systemPrompt : null
+    }
+    const betas = patch.model || patch.systemPrompt !== undefined ? ['session-agent-patch-2026-07-21'] : undefined
+    const sendUpdate = (modelOverride?: ManagedAgentsModelConfigParams) => {
+      const body: SessionUpdateParams = {
+        agent: modelOverride === undefined ? agentPatch : { ...agentPatch, model: modelOverride },
+        ...(betas === undefined ? {} : { betas }),
+      }
+      return this.call(signal, () => this.sdk.sessions.update(sessionId, body, postOptions(signal)))
+    }
+
+    let updated: ManagedAgentsSession
+    try {
+      updated = await sendUpdate()
+    } catch (error: unknown) {
+      if (!resolvedModel || !isModelRejectionError(error)) throw error
+      const candidates = await this.loadFallbackCandidates(patch.model?.id, resolvedModel.id, signal)
+      let lastError: unknown = error
+      let recovered: ManagedAgentsSession | undefined
+      for (const candidate of candidates) {
+        const effort = candidate.id === patch.model?.id
+          ? patch.model?.effort
+          : compatibleEffort(candidate, patch.model?.effort)
+        try {
+          recovered = await sendUpdate(buildModelConfig(candidate.id, effort))
+          appliedModelId = candidate.id
+          if (this.autoId === resolvedModel.id) this.autoId = candidate.id
+          break
+        } catch (retryError: unknown) {
+          if (!isModelRejectionError(retryError)) throw retryError
+          lastError = retryError
+        }
+      }
+      if (!recovered) throw lastError
+      updated = recovered
+    }
+    checkCloudSandboxTools(updated.agent?.tools)
+    const model = updated.agent?.model
+    if (appliedModelId && (typeof model === 'string' ? model : model?.id) !== appliedModelId) {
+      throw new Error('Qoder did not apply the requested model')
+    }
+    return updated
+  }
+
   retrieveSession(sessionId: string, signal?: AbortSignal): Promise<ManagedAgentsSession> {
     return this.call(signal, () => this.sdk.sessions.retrieve(sessionId, {}, { signal: signal ?? null }))
   }
 
-  async verifyBinding(sessionId: string, localId: string, signal: AbortSignal): Promise<void> {
+  async verifyBinding(
+    sessionId: string,
+    localId: string,
+    signal: AbortSignal,
+    expectedEnvType: 'self_hosted' | 'cloud' = 'self_hosted',
+  ): Promise<void> {
     const session = await this.retrieveSession(sessionId, signal)
-    if (session.archived_at || session.status === 'terminated' || session.metadata?.dsh_session_id !== localId ||
-      (this.environmentId && this.environmentId !== session.environment_id) ||
-      (this.baseAgentId && this.baseAgentId !== session.agent.id)) {
+    if (
+      session.archived_at ||
+      session.status === 'terminated' ||
+      session.metadata?.dsh_session_id !== localId ||
+      (expectedEnvType === 'self_hosted' && this.environmentId && this.environmentId !== session.environment_id) ||
+      (this.baseAgentId && this.baseAgentId !== session.agent.id)
+    ) {
       throw new Error('Cannot resume this cloud session in the current workspace. Fork to continue separately.')
     }
     const env = await this.call(signal, () => this.sdk.environments.retrieve(session.environment_id, {}, { signal }))
-    if (env.archived_at || (env.config as { type?: string })?.type !== 'self_hosted') {
+    const actualType = (env.config as { type?: string })?.type
+    if (env.archived_at) {
+      throw new Error('Refusing to resume an archived Qoder environment')
+    }
+    if (expectedEnvType === 'self_hosted' && actualType !== 'self_hosted') {
       throw new Error('Refusing to resume outside an active self_hosted environment')
+    }
+    if (expectedEnvType === 'cloud' && actualType === 'self_hosted') {
+      throw new Error('Refusing to resume cloud handoff session on a self_hosted environment')
     }
   }
 

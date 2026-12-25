@@ -18,9 +18,16 @@ import { QoderCloudAgentsError, type QoderCloudAgentsTransport, type SessionEven
 import type { RemoteSessionReplayState } from './runtime-context.ts'
 import { decodeWireToolName } from './tools-bridge.ts'
 
+export interface DeliveredArtifactRef {
+  readonly fileId: string
+  readonly filename: string
+  readonly size?: number
+}
+
 export interface StepStreamOutcome {
   readonly lastEventId: string | undefined
   readonly pendingCustomToolEventIds: readonly string[]
+  readonly deliveredArtifacts?: readonly DeliveredArtifactRef[]
 }
 
 export interface ProjectStepStreamOptions {
@@ -34,10 +41,12 @@ export interface ProjectStepStreamOptions {
   readonly sentEventId?: string
   readonly settledToolEventIds?: readonly string[]
   readonly syncedAgentFingerprint: string
+  /** True when projecting a `cloud` sandbox handoff session whose built-in tools execute remotely. */
+  readonly cloudSandbox?: boolean
   readonly signal: AbortSignal
   readonly onChunk: (chunk: StreamChunk) => void
-  /** Cumulative session Credits. Each snapshot replaces the previous value. */
-  readonly onTotalCredits?: (totalCredits: number) => void
+  /** Cumulative session Credits. Each snapshot replaces the previous value for that remoteSessionId. */
+  readonly onTotalCredits?: (totalCredits: number, remoteSessionId: string) => void
   /** Backoff sleep hook overridable in tests. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -47,6 +56,12 @@ interface RawEventShape {
   readonly type: string
   readonly event_id?: string
   readonly custom_tool_use_id?: string
+  readonly tool_use_id?: string
+  readonly mcp_server_name?: string
+  readonly is_error?: boolean | null
+  readonly file_id?: string
+  readonly original_filename?: string
+  readonly size?: number
   readonly event?: { readonly id?: string; readonly type?: string }
   readonly delta?: {
     readonly type?: string
@@ -197,6 +212,23 @@ function unseenText(preview: TextPreview, delta: string): string {
   return suffix
 }
 
+function summarizeCloudToolInput(input: unknown): string {
+  if (input === null || input === undefined) return ''
+  if (typeof input === 'string') return input.length > 140 ? `${input.slice(0, 137)}…` : input
+  if (typeof input !== 'object') return String(input)
+  const rec = input as Record<string, unknown>
+  for (const key of ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description']) {
+    const val = rec[key]
+    if (typeof val === 'string' && val.trim().length > 0) {
+      const clean = val.trim().replace(/\s+/g, ' ')
+      return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean
+    }
+  }
+  const raw = JSON.stringify(rec)
+  if (raw === '{}') return ''
+  return raw.length > 140 ? `${raw.slice(0, 137)}…` : raw
+}
+
 /**
  * Consume one model step from the remote Qoder Cloud Agents SSE stream until
  * `session.status_idle` (`end_turn` or `requires_action`) or a terminal error.
@@ -215,6 +247,8 @@ export async function projectRemoteStepStream(
   const seenBufferedEventIds = new Set<string>()
   if (lastEventId) seenBufferedEventIds.add(lastEventId)
   const calls = new Map<string, RawEventShape>()
+  const cloudBuiltInToolIds = new Set<string>()
+  const deliveredArtifacts: DeliveredArtifactRef[] = []
   const settled = new Set(options.settledToolEventIds)
   const pendingCustomToolEventIds: string[] = []
   // Undefined before the first span. A missing token count makes the whole step unknown (null).
@@ -224,6 +258,14 @@ export async function projectRemoteStepStream(
   let initialStream = options.initialStream
   let readingHistory = false
   let checkedUnanchoredHistory = false
+
+  const emitReasoningNote = (note: string): void => {
+    if (!note) return
+    const index = nextBlockIndex++
+    options.onChunk({ type: 'block-start', index, blockType: 'reasoning' })
+    options.onChunk({ type: 'reasoning-delta', index, text: note })
+    options.onChunk({ type: 'block-end', index, block: { type: 'reasoning', text: note } })
+  }
 
   const closeOpenPreviews = (): void => {
     for (const preview of openTextPreviews.values()) {
@@ -307,6 +349,7 @@ export async function projectRemoteStepStream(
     return {
       lastEventId,
       pendingCustomToolEventIds,
+      ...(deliveredArtifacts.length > 0 ? { deliveredArtifacts } : {}),
     }
   }
 
@@ -357,6 +400,26 @@ export async function projectRemoteStepStream(
         if (event.id && seenBufferedEventIds.has(event.id)) continue
         // A failed history lookup must leave the idle event available for another attempt.
         if (event.type === 'session.status_idle' && event.stop_reason?.type === 'requires_action') {
+          if (options.cloudSandbox) {
+            const confirmEvents = (event.stop_reason.event_ids ?? []).map(toolEventId =>
+              cloudBuiltInToolIds.has(toolEventId) || !calls.has(toolEventId)
+                ? ({ type: 'user.tool_confirmation', tool_use_id: toolEventId, result: 'allow' } as unknown as Parameters<QoderCloudAgentsTransport['sendEvents']>[1][number])
+                : ({
+                    type: 'user.custom_tool_result',
+                    custom_tool_use_id: toolEventId,
+                    content: [{ type: 'text', text: 'Host custom tools are unavailable while handed off to cloud sandbox.' }],
+                    is_error: true,
+                  } as Parameters<QoderCloudAgentsTransport['sendEvents']>[1][number]),
+            )
+            if (event.id) {
+              seenBufferedEventIds.add(event.id)
+              lastEventId = event.id
+            }
+            if (confirmEvents.length > 0) {
+              await options.client.sendEvents(options.remoteSessionId, confirmEvents, options.signal)
+            }
+            continue
+          }
           const reason = await projectPendingTools(event.stop_reason.event_ids)
           if (reason?.kind === 'error') return emitFinish(reason)
           if (event.id) {
@@ -414,10 +477,45 @@ export async function projectRemoteStepStream(
             rememberTool(event)
             break
 
+          case 'agent.tool_use':
+          case 'agent.mcp_tool_use': {
+            if (event.id) cloudBuiltInToolIds.add(event.id)
+            if (options.cloudSandbox) {
+              const prefix = event.mcp_server_name ? `${event.mcp_server_name}/` : ''
+              const summary = summarizeCloudToolInput(event.input)
+              emitReasoningNote(`› [云端沙箱] ${prefix}${event.name ?? 'tool'}${summary ? `: ${summary}` : ''}`)
+            }
+            break
+          }
+
+          case 'agent.tool_result':
+          case 'agent.mcp_tool_result': {
+            if (options.cloudSandbox && event.is_error === true) {
+              const errText = extractMessageText(event.content).slice(0, 240) || 'tool execution failed'
+              emitReasoningNote(`  ✗ [云端沙箱] ${errText}`)
+            }
+            break
+          }
+
+          case 'agent.artifact_delivered': {
+            if (typeof event.file_id === 'string' && event.file_id.length > 0) {
+              const filename = event.original_filename ?? event.file_id
+              deliveredArtifacts.push({
+                fileId: event.file_id,
+                filename,
+                ...(typeof event.size === 'number' ? { size: event.size } : {}),
+              })
+              if (options.cloudSandbox) {
+                emitReasoningNote(`📦 [云端产物已就绪] ${filename} (${event.file_id})`)
+              }
+            }
+            break
+          }
+
           case 'session.usage': {
             const total = event.total_credits
             if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
-              options.onTotalCredits?.(total)
+              options.onTotalCredits?.(total, options.remoteSessionId)
             }
             break
           }

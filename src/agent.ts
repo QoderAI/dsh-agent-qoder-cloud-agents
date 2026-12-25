@@ -24,10 +24,12 @@ import {
   createAssistantMessage,
   createDeveloperMessage,
   createToolResultMessage,
+  createUserMessage,
   errorChain,
   markAgentLoopRequest,
   type ContentBlock,
   type LlmCallConfig,
+  type Message,
   type PreparedLlmCall,
   type ToolSchema,
 } from '@deepseek-ai/dsh-llm'
@@ -57,6 +59,16 @@ import { DEFAULT_MODEL_ID, QODER_CLOUD_AGENTS_PROVIDER } from './constants.ts'
 import { QoderCloudAgentsError, sendWithStream, type QoderCloudAgentsTransport } from './client.ts'
 import { KernelAssistantStreamAttempt } from './assistant-stream.ts'
 import { recordCredits } from './credits.ts'
+import { HandoffTracker, type HandoffExecutionMode, type HandoffStateRecord } from './handoff-state.ts'
+import {
+  CLOUD_BUNDLE_MOUNT_PATH,
+  CLOUD_DELTA_OUTPUT_PATH,
+  CLOUD_HANDOFF_HELPER_SCRIPT,
+  CLOUD_HELPER_MOUNT_PATH,
+  applyWorkspaceDeltaToLocal,
+  packWorkspaceForHandoff,
+  type AppliedDeltaResult,
+} from './handoff-workspace.ts'
 import { PresetModel } from './preset-model.ts'
 import { projectRemoteStepStream } from './event-projector.ts'
 import { RemoteDelivery } from './remote-delivery.ts'
@@ -141,11 +153,56 @@ function abortedCancelCause(signal: AbortSignal): AgentCancelCause | undefined {
   }
 }
 
+export interface HandoffToCloudOutcome {
+  readonly alreadyInCloud: boolean
+  readonly remoteSessionId: string
+  readonly cloudEnvironmentId: string
+  readonly cloudWorkspaceDir: string
+  readonly fileCount: number
+  readonly totalRawBytes: number
+  readonly skippedLargeFiles: readonly string[]
+}
+
+export interface HandoffSyncOutcome {
+  readonly remoteSessionId: string
+  readonly remoteStatus: string
+  readonly newMessagesCount: number
+  readonly newToolCallsCount: number
+}
+
+export interface HandoffToLocalOutcome {
+  readonly previousCloudSessionId: string
+  readonly deltaApplied: AppliedDeltaResult | null
+  readonly cloudSummaryText: string
+}
+
+function summarizeRecentConversation(messages: readonly Message[], maxChars = 10_000): string {
+  const entries: string[] = []
+  for (const msg of messages) {
+    if (msg.role !== 'user' && msg.role !== 'assistant') continue
+    const texts: string[] = []
+    for (const block of msg.content) {
+      if (block.type === 'text' && block.text.trim().length > 0) {
+        if (block.text.includes('<system-reminder>')) continue
+        texts.push(block.text.trim())
+      } else if (block.type === 'tool-call') {
+        texts.push(`[Tool ${block.name}]`)
+      }
+    }
+    if (texts.length === 0) continue
+    entries.push(`[${msg.role.toUpperCase()}]\n${texts.join('\n')}`)
+  }
+  if (entries.length === 0) return ''
+  const joined = entries.join('\n\n')
+  return joined.length <= maxChars ? joined : `…(earlier turns truncated)\n\n${joined.slice(-maxChars)}`
+}
+
 export class QoderCloudAgent implements Agent {
   readonly model: PresetModel
   readonly inbox: KernelInbox
   readonly scope: Scope
   readonly ctx: Context
+  readonly handoff: HandoffTracker
 
   private phase: Phase
   private activityDone: Promise<void> = Promise.resolve()
@@ -197,10 +254,18 @@ export class QoderCloudAgent implements Agent {
     this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
     // Check for undelivered results even on native resume, without reopening a cloud session.
     this.delivery = new RemoteDelivery(session, this.deps.flush)
+    this.handoff = new HandoffTracker(session, this.deps.flush)
   }
 
   /** Old stock sessions may contain Qoder records. Only reopen them for Qoder presets. */
   private async restoreRemoteSession(): Promise<void> {
+    if (this.handoff.state !== undefined) {
+      this.remoteSessionId = this.handoff.state.remoteSessionId
+      this.lastEventId = this.handoff.state.lastEventId
+      this.syncedAgentFingerprint = undefined
+      this.pendingToolResultsToFlush = this.handoff.isCloudMode ? [] : this.delivery.recover(this.remoteSessionId)
+      return
+    }
     const { session } = this
     const lineage = inspectRemoteSessionLineage(session, session.deriveMessages())
     if (lineage.bound !== undefined) {
@@ -228,7 +293,372 @@ export class QoderCloudAgent implements Agent {
 
   /** Exposed for diagnostics and tests. */
   get currentRemoteSessionId(): string | undefined {
-    return this.remoteSessionId
+    return this.remoteSessionId ?? this.handoff.state?.remoteSessionId
+  }
+
+  get executionMode(): HandoffExecutionMode {
+    return this.handoff.mode
+  }
+
+  get handoffState(): HandoffStateRecord | undefined {
+    return this.handoff.state
+  }
+
+  /**
+   * Package the local working tree (including uncommitted dirty edits) and switch
+   * this DSH session to an autonomous Qoder Cloud container session so work continues
+   * even after the laptop lid closes.
+   */
+  async handoffToCloud(signal: AbortSignal): Promise<HandoffToCloudOutcome> {
+    if (this.model.preset !== 'qoder-local') {
+      throw new Error('端云接力仅适用于「Qoder 本地工作区 (qoder-local)」预设会话。')
+    }
+    const cwd = this.session.header.cwd
+    if (!cwd || cwd.trim().length === 0) {
+      throw new Error('当前会话未绑定本地工作目录（cwd），无法打包工作区转交云端。')
+    }
+    if (this.handoff.isCloudMode && this.handoff.state) {
+      const existing = this.handoff.state
+      return {
+        alreadyInCloud: true,
+        remoteSessionId: existing.remoteSessionId!,
+        cloudEnvironmentId: existing.cloudEnvironmentId ?? 'cloud',
+        cloudWorkspaceDir: existing.cloudWorkspaceDir ?? '/tmp/qoder-workspace/workspace',
+        fileCount: existing.fileCount ?? 0,
+        totalRawBytes: 0,
+        skippedLargeFiles: [],
+      }
+    }
+    if (this.delivery.pendingKey) {
+      throw new Error('当前存在尚未回传完的本机工具回执，请先发送一条消息完成恢复后再转交云端。')
+    }
+
+    const client = await this.deps.resolveClient(signal)
+    if (!client.uploadFile || !client.createCloudSandboxSession) {
+      throw new Error('当前 Qoder Cloud Agents 客户端传输层不支持云端沙箱文件挂载。')
+    }
+
+    let selection = this.model.sync()
+    if (selection.provider === QODER_CLOUD_AGENTS_PROVIDER && this.deps.reconcileModel) {
+      selection = await this.deps.reconcileModel(selection, signal)
+    }
+
+    const packed = await packWorkspaceForHandoff(cwd, signal)
+    const helperBytes = new TextEncoder().encode(CLOUD_HANDOFF_HELPER_SCRIPT)
+    const [bundleFileId, helperFileId] = await Promise.all([
+      client.uploadFile({ data: packed.compressedBytes, name: 'workspace-bundle.json.gz', mediaType: 'application/gzip' }, signal),
+      client.uploadFile({ data: helperBytes, name: 'qoder-handoff.py', mediaType: 'text/x-python' }, signal),
+    ])
+
+    const priorTranscript = summarizeRecentConversation(this.session.deriveMessages())
+    const cloudSystemPrompt = [
+      `You are a coding agent running inside an autonomous Qoder Cloud Linux container handed over from the user's local DeepSeek Harness workspace ("${packed.workspaceName}").`,
+      `Your active working directory in this container is \`${packed.cloudWorkspaceDir}\`.`,
+      `The user's local laptop may be closed or offline while you work: execute all file reads, edits, builds, and tests directly inside \`${packed.cloudWorkspaceDir}\` using your built-in sandbox tools (Bash, Read, Write, Edit, Glob, Grep).`,
+      `Do NOT touch or delete \`${packed.cloudWorkspaceDir}/.qoder-handoff-baseline.json\` — it is used to compute the exact file delta when handing work back to the user's laptop.`,
+    ].join('\n')
+
+    const bootstrapLines = [
+      '<local-to-cloud-handoff>',
+      `A full snapshot of the user's local workspace (${packed.fileCount} files${packed.git?.branch ? `, git branch "${packed.git.branch}"` : ''}${packed.git?.headSha ? ` @ ${packed.git.headSha.slice(0, 8)}` : ''}) is mounted at \`${CLOUD_BUNDLE_MOUNT_PATH}\`.`,
+      `Before performing any other action in this session, run this exact initialization command via Bash:`,
+      `\`\`\`bash`,
+      `python3 ${CLOUD_HELPER_MOUNT_PATH} init ${CLOUD_BUNDLE_MOUNT_PATH} ${packed.cloudWorkspaceDir}`,
+      `\`\`\``,
+      `Then operate inside \`${packed.cloudWorkspaceDir}\` for all subsequent commands and edits.`,
+      ...(priorTranscript
+        ? ['', 'Prior conversation context from the local session before handoff:', priorTranscript]
+        : []),
+      '</local-to-cloud-handoff>',
+    ].join('\n')
+
+    const created = await client.createCloudSandboxSession({
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: String(selection.reasoningEffort) }),
+      systemPrompt: cloudSystemPrompt,
+      title: `DSH Handoff · ${packed.workspaceName}`,
+      resources: [
+        { type: 'file', file_id: bundleFileId, mount_path: CLOUD_BUNDLE_MOUNT_PATH },
+        { type: 'file', file_id: helperFileId, mount_path: CLOUD_HELPER_MOUNT_PATH },
+      ],
+      metadata: {
+        dsh_session_id: String(this.id),
+        workspace_name: packed.workspaceName,
+      },
+    }, signal)
+
+    this.remoteSessionId = created.id
+    this.boundClient = client
+    this.lastEventId = undefined
+    this.syncedAgentFingerprint = undefined
+    this.pendingForkPreamble = undefined
+
+    await this.handoff.save({
+      mode: 'cloud',
+      remoteSessionId: created.id,
+      cloudEnvironmentId: created.cloudEnvironmentId,
+      cloudWorkspaceDir: packed.cloudWorkspaceDir,
+      workspaceName: packed.workspaceName,
+      fileCount: packed.fileCount,
+      baselineHashes: packed.baselineHashes,
+      pendingBootstrapPrompt: bootstrapLines,
+    })
+
+    return {
+      alreadyInCloud: false,
+      remoteSessionId: created.id,
+      cloudEnvironmentId: created.cloudEnvironmentId,
+      cloudWorkspaceDir: packed.cloudWorkspaceDir,
+      fileCount: packed.fileCount,
+      totalRawBytes: packed.totalRawBytes,
+      skippedLargeFiles: packed.skippedLargeFiles,
+    }
+  }
+
+  /**
+   * Catch up any events produced by the cloud container while the local laptop
+   * was asleep/disconnected or interacted with from the Qoder Web Console.
+   */
+  async syncCloudProgress(signal: AbortSignal): Promise<HandoffSyncOutcome> {
+    if (!this.handoff.isCloudMode || !this.handoff.state?.remoteSessionId) {
+      throw new Error('当前会话未处于云端沙箱托管模式，无需同步云端进度。')
+    }
+    const remoteId = this.handoff.state.remoteSessionId
+    const client = await this.deps.resolveClient(signal)
+    const remoteSession = await client.retrieveSession(remoteId, signal)
+    if (!client.listSessionEvents) {
+      return { remoteSessionId: remoteId, remoteStatus: remoteSession.status, newMessagesCount: 0, newToolCallsCount: 0 }
+    }
+
+    const cursor = this.lastEventId ?? this.handoff.state.lastEventId
+    let latestId = cursor
+    let sawUserTurnAfterCursor = cursor === undefined
+    const reasoningNotes: string[] = []
+    const assistantTexts: string[] = []
+    let newToolCallsCount = 0
+
+    for await (const raw of client.listSessionEvents(remoteId, cursor, signal)) {
+      const ev = raw as unknown as {
+        id?: string
+        type: string
+        name?: string
+        input?: unknown
+        content?: unknown
+        thinking?: string
+        file_id?: string
+        original_filename?: string
+        total_credits?: number
+      }
+      if (ev.id) latestId = ev.id
+      if (ev.type === 'user.message') {
+        sawUserTurnAfterCursor = true
+        continue
+      }
+      if (ev.type === 'session.usage' && typeof ev.total_credits === 'number' && Number.isFinite(ev.total_credits)) {
+        recordCredits(this.session, ev.total_credits, remoteId)
+        continue
+      }
+      if (!sawUserTurnAfterCursor && cursor === undefined) continue
+      if (ev.type === 'agent.tool_use' || ev.type === 'agent.mcp_tool_use') {
+        newToolCallsCount++
+        reasoningNotes.push(`› [云端离线执行] ${ev.name ?? 'tool'}`)
+      } else if (ev.type === 'agent.artifact_delivered' && ev.file_id) {
+        reasoningNotes.push(`📦 [云端产物] ${ev.original_filename ?? ev.file_id} (${ev.file_id})`)
+      } else if (ev.type === 'agent.message') {
+        const text = Array.isArray(ev.content)
+          ? ev.content
+            .filter((b): b is { type: 'text'; text: string } => typeof b === 'object' && b !== null && (b as { type?: string }).type === 'text')
+            .map(b => b.text)
+            .join('')
+          : typeof ev.content === 'string'
+            ? ev.content
+            : ''
+        if (text.trim().length > 0) assistantTexts.push(text.trim())
+      }
+    }
+
+    if (latestId !== cursor) {
+      this.lastEventId = latestId
+      await this.handoff.updateCursor(latestId)
+    }
+
+    if (assistantTexts.length > 0 || reasoningNotes.length > 0) {
+      const selection = this.model.sync()
+      const combinedText = assistantTexts.length > 0
+        ? `**[☁️ 云端后台进度同步 · \`${remoteId}\`]**\n\n${assistantTexts.join('\n\n---\n\n')}`
+        : `**[☁️ 云端后台进度同步 · \`${remoteId}\`]**（当前状态：\`${remoteSession.status}\`，已执行 ${newToolCallsCount} 次工具调用）`
+
+      const nextTurn = (this.phase.kind === 'running' ? this.phase.turn : this.phase.lastTurn) + 1
+      if (this.phase.kind !== 'running') this.phase.lastTurn = nextTurn
+      this.session.append('turn/start', { turn: nextTurn })
+      this.session.append('step/start', { turn: nextTurn, step: 1 })
+      const live = new KernelAssistantStreamAttempt(
+        this.session.id,
+        ++this.assistantAttemptCounter,
+        () => ++this.assistantStreamRevision,
+        nextTurn,
+        1,
+        frame => { this.dispatch.emit('agent/assistant-stream', { frame }) },
+      )
+      live.start()
+      let blockIdx = 0
+      if (reasoningNotes.length > 0) {
+        const rText = reasoningNotes.join('\n')
+        live.push({ type: 'block-start', index: blockIdx, blockType: 'reasoning' })
+        live.push({ type: 'reasoning-delta', index: blockIdx, text: rText })
+        live.push({ type: 'block-end', index: blockIdx, block: { type: 'reasoning', text: rText } })
+        blockIdx++
+      }
+      live.push({ type: 'block-start', index: blockIdx, blockType: 'text' })
+      live.push({ type: 'text-delta', index: blockIdx, text: combinedText })
+      live.push({ type: 'block-end', index: blockIdx, block: { type: 'text', text: combinedText } })
+      live.push({ type: 'finish', reason: { kind: 'stop' } })
+      live.settle('assistant/message', () =>
+        this.session.append('assistant/message', {
+          turn: nextTurn,
+          step: 1,
+          message: createAssistantMessage({
+            content: live.blocks(),
+            source: { provider: selection.provider, model: selection.model },
+          }),
+          stream: live.stream,
+        }, { surfaceOp: 'append' }).seq)
+      this.session.append('step/end', { turn: nextTurn, step: 1 })
+      this.session.append('turn/end', { turn: nextTurn, reason: { kind: 'completed' } })
+      await this.deps.flush()
+    }
+
+    return {
+      remoteSessionId: remoteId,
+      remoteStatus: remoteSession.status,
+      newMessagesCount: assistantTexts.length,
+      newToolCallsCount,
+    }
+  }
+
+  /**
+   * Export all file changes made inside the cloud sandbox back onto the local workspace
+   * using SHA-256 three-way conflict detection, then switch execution back to local `self_hosted`.
+   */
+  async handoffToLocal(signal: AbortSignal): Promise<HandoffToLocalOutcome> {
+    if (!this.handoff.isCloudMode || !this.handoff.state?.remoteSessionId) {
+      throw new Error('当前会话已经处于本机执行模式，无需拉回本地。')
+    }
+    const cwd = this.session.header.cwd
+    if (!cwd || cwd.trim().length === 0) {
+      throw new Error('当前会话未绑定本地工作目录（cwd），无法将云端改动落盘至本地。')
+    }
+    const state = this.handoff.state
+    const cloudSessionId = state.remoteSessionId!
+    const cloudWorkspaceDir = state.cloudWorkspaceDir ?? `/tmp/qoder-workspace/${state.workspaceName ?? 'workspace'}`
+    const client = await this.deps.resolveClient(signal)
+    if (!client.downloadFile) {
+      throw new Error('当前 Qoder Cloud Agents 客户端传输层不支持下载云端产物。')
+    }
+
+    const remoteSession = await client.retrieveSession(cloudSessionId, signal)
+    if (remoteSession.status === 'running' || remoteSession.status === 'rescheduling') {
+      throw new Error(
+        `云端沙箱仍在运行任务中（会话 ${cloudSessionId}，状态 ${remoteSession.status}）。请等待回合结束（可用 /handoff sync 查看进度）或先停止任务后再拉回本地。`,
+      )
+    }
+
+    // First catch up any turns completed while the laptop was closed.
+    await this.syncCloudProgress(signal)
+
+    const exportPrompt = [
+      ...(state.pendingBootstrapPrompt ? [state.pendingBootstrapPrompt, ''] : []),
+      '<cloud-to-local-pullback>',
+      'The user has opened their local machine and requested to pull all cloud workspace changes back to local DeepSeek Harness.',
+      'Do NOT make any new code edits. Run this exact delta-export command via Bash:',
+      '```bash',
+      `python3 ${CLOUD_HELPER_MOUNT_PATH} export ${cloudWorkspaceDir} ${CLOUD_DELTA_OUTPUT_PATH}`,
+      '```',
+      `If the JSON output reports \`changedCount > 0\` or \`deletedCount > 0\`, immediately call \`DeliverArtifacts\` on \`${CLOUD_DELTA_OUTPUT_PATH}\`.`,
+      'Finally, reply with a concise summary of what was completed in the cloud session.',
+      '</cloud-to-local-pullback>',
+    ].join('\n')
+
+    const subscription = await sendWithStream(
+      client,
+      cloudSessionId,
+      [{ type: 'user.message', content: [{ type: 'text', text: exportPrompt }] }],
+      signal,
+    )
+
+    const summaryChunks: string[] = []
+    let outcome
+    try {
+      outcome = await projectRemoteStepStream({
+        client,
+        dshSessionId: String(this.id),
+        remoteSessionId: cloudSessionId,
+        initialLastEventId: this.lastEventId ?? state.lastEventId,
+        ...subscription,
+        syncedAgentFingerprint: 'cloud-pullback',
+        cloudSandbox: true,
+        signal,
+        onChunk: chunk => {
+          if (chunk.type === 'block-end' && chunk.block.type === 'text') {
+            summaryChunks.push(chunk.block.text)
+          }
+        },
+        onTotalCredits: (total, remoteId) => recordCredits(this.session, total, remoteId),
+      })
+    } finally {
+      await subscription.initialStream?.close().catch(() => {})
+    }
+
+    const cloudSummaryText = summaryChunks.join('\n').trim()
+    const artifact = outcome.deliveredArtifacts?.find(item => item.filename.endsWith('.gz'))
+      ?? outcome.deliveredArtifacts?.at(-1)
+
+    let deltaApplied: AppliedDeltaResult | null = null
+    if (artifact !== undefined) {
+      const bytes = await client.downloadFile(artifact.fileId, signal)
+      deltaApplied = await applyWorkspaceDeltaToLocal(cwd, bytes, state.baselineHashes ?? {})
+      await client.deleteFile?.(artifact.fileId).catch(() => {})
+    }
+
+    const changedSummary = deltaApplied
+      ? [
+          `Added (${deltaApplied.added.length}): ${deltaApplied.added.join(', ') || 'none'}`,
+          `Modified (${deltaApplied.modified.length}): ${deltaApplied.modified.join(', ') || 'none'}`,
+          `Deleted (${deltaApplied.deleted.length}): ${deltaApplied.deleted.join(', ') || 'none'}`,
+          ...(deltaApplied.conflicts.length > 0
+            ? [`Conflicts saved as *.qoder-cloud (${deltaApplied.conflicts.length}): ${deltaApplied.conflicts.join(', ')}`]
+            : []),
+        ].join('\n')
+      : 'No workspace files differed from the local baseline.'
+
+    const priorTranscript = summarizeRecentConversation(this.session.deriveMessages(), 8_000)
+    const contextBridge = [
+      '<cloud-to-local-resumed>',
+      `This session previously ran inside Qoder Cloud sandbox \`${cloudSessionId}\` and has now switched back to local host execution (\`cwd: ${cwd}\`).`,
+      'Files synchronized from the cloud sandbox back onto the local workspace:',
+      changedSummary,
+      ...(cloudSummaryText ? ['', 'Cloud agent final handoff summary:', cloudSummaryText] : []),
+      ...(priorTranscript ? ['', 'Recent session conversation history:', priorTranscript] : []),
+      '</cloud-to-local-resumed>',
+    ].join('\n')
+
+    this.remoteSessionId = undefined
+    this.boundClient = undefined
+    this.lastEventId = undefined
+    this.syncedAgentFingerprint = undefined
+    this.pendingForkPreamble = undefined
+    this.pendingToolResultsToFlush = []
+
+    await this.handoff.save({
+      mode: 'local',
+      pendingContextBridge: contextBridge,
+    })
+
+    return {
+      previousCloudSessionId: cloudSessionId,
+      deltaApplied,
+      cloudSummaryText,
+    }
   }
 
   private setPhase(next: Phase): void {
@@ -522,8 +952,9 @@ export class QoderCloudAgent implements Agent {
     signal.throwIfAborted()
 
     const { assembly, webOnly } = decision
+    const cloudSandbox = !webOnly && this.handoff.isCloudMode
     // A plugin may contribute schemas directly, outside the DSH tool registry.
-    const tools = webOnly ? [] : assembly.tools
+    const tools = webOnly || cloudSandbox ? [] : assembly.tools
     let firstAttempt = true
 
     while (true) {
@@ -571,7 +1002,7 @@ export class QoderCloudAgent implements Agent {
 
       const header = this.recordRequestEnvelope(config, preparedCall, tools, { turn, step }, startsRequestSeries, signal)
       const cloud = config.provider === QODER_CLOUD_AGENTS_PROVIDER
-        ? await this.openCloudStep(preparedCall, renderPrompt(assembly), tools, webOnly, admittedStepMessages, signal)
+        ? await this.openCloudStep(preparedCall, renderPrompt(assembly), tools, webOnly, cloudSandbox, admittedStepMessages, signal)
         : undefined
       if (cloud === null) return { kind: 'completed' }
 
@@ -598,13 +1029,17 @@ export class QoderCloudAgent implements Agent {
             initialLastEventId: this.lastEventId,
             ...cloud.subscription,
             settledToolEventIds: [...this.delivery.confirmed],
-            syncedAgentFingerprint: this.syncedAgentFingerprint!,
+            syncedAgentFingerprint: this.syncedAgentFingerprint ?? 'cloud-sandbox',
+            cloudSandbox,
             signal,
             onChunk: chunk => { live.push(chunk) },
-            onTotalCredits: total => recordCredits(this.session, total),
+            onTotalCredits: (total, remoteId) => recordCredits(this.session, total, remoteId),
           })
           this.lastEventId = outcome.lastEventId
           pendingToolIds = outcome.pendingCustomToolEventIds
+          if (this.handoff.state !== undefined) {
+            await this.handoff.updateCursor(outcome.lastEventId)
+          }
         } else {
           // DSH adapters consume the full admitted surface, including prior tool results.
           const request = markAgentLoopRequest(Object.freeze({
@@ -795,26 +1230,29 @@ export class QoderCloudAgent implements Agent {
     systemPrompt: string,
     tools: readonly ToolSchema[],
     webOnly: boolean,
+    cloudSandbox: boolean,
     messages: readonly UserMessage[],
     signal: AbortSignal,
   ) {
     const { config } = prepared
-    const customTools = toCustomTools(tools)
-    const fingerprint = fingerprintSessionAgentState({
-      model: config.model,
-      ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: String(config.reasoningEffort) }),
-      systemPrompt,
-      customTools,
-      webOnly,
-    })
+    const customTools = cloudSandbox ? [] : toCustomTools(tools)
+    const fingerprint = cloudSandbox
+      ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
+      : fingerprintSessionAgentState({
+          model: config.model,
+          ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: String(config.reasoningEffort) }),
+          systemPrompt,
+          customTools,
+          webOnly,
+        })
     const client = await this.deps.resolveClient(signal)
     const newContent = () => new ManagedContent(this.ctx, client, signal, {
       vision: prepared.inputModalities?.includes('image') === true,
-      workspace: !webOnly,
+      workspace: !webOnly && !cloudSandbox,
       checkPreset: () => this.assertTurnPreset(),
     })
     const subscription = await this.dispatchToRemoteSession(
-      client, config, systemPrompt, customTools, webOnly, fingerprint, messages, newContent(), signal,
+      client, config, systemPrompt, customTools, webOnly, cloudSandbox, fingerprint, messages, newContent(), signal,
     )
     if (subscription === null) return null
     return { client, subscription, newContent }
@@ -826,6 +1264,7 @@ export class QoderCloudAgent implements Agent {
     renderedPrompt: string,
     customTools: ReturnType<typeof toCustomTools>,
     webOnly: boolean,
+    cloudSandbox: boolean,
     desiredFingerprint: string,
     admittedStepMessages: readonly UserMessage[],
     content: ManagedContent,
@@ -833,11 +1272,16 @@ export class QoderCloudAgent implements Agent {
   ) {
     const model = { id: config.model, ...(config.reasoningEffort ? { effort: String(config.reasoningEffort) } : {}) }
     if (this.remoteSessionId && client !== this.boundClient) {
-      await client.verifyBinding?.(this.remoteSessionId, String(this.id), signal)
+      await client.verifyBinding?.(
+        this.remoteSessionId,
+        String(this.id),
+        signal,
+        cloudSandbox ? 'cloud' : 'self_hosted',
+      )
       // On resume, re-apply and validate the preset's tool policy before sending any input.
       this.syncedAgentFingerprint = undefined
     }
-    if (this.remoteSessionId && this.pendingForkPreamble) {
+    if (!cloudSandbox && this.remoteSessionId && this.pendingForkPreamble) {
       // A binding can outlive both a failed setup and a lost first-send response.
       if (!client.listSessionEvents) throw new Error('Cannot verify whether the fork history was delivered.')
       for await (const event of client.listSessionEvents(this.remoteSessionId, undefined, signal, ['user.message'])) {
@@ -848,7 +1292,17 @@ export class QoderCloudAgent implements Agent {
       }
     }
     this.assertTurnPreset()
-    if (this.remoteSessionId === undefined) {
+    if (cloudSandbox) {
+      if (!this.remoteSessionId) {
+        throw new Error('Cloud sandbox session binding is missing. Run `/handoff local` to reset.')
+      }
+      if (this.syncedAgentFingerprint !== desiredFingerprint && client.updateCloudSandboxSessionAgent) {
+        await client.updateCloudSandboxSessionAgent(this.remoteSessionId, { model }, signal)
+        this.syncedAgentFingerprint = desiredFingerprint
+      } else {
+        this.syncedAgentFingerprint = desiredFingerprint
+      }
+    } else if (this.remoteSessionId === undefined) {
       const created = await client.createKernelSession({
         model: model.id,
         reasoningEffort: model.effort,
@@ -858,6 +1312,15 @@ export class QoderCloudAgent implements Agent {
         onCreated: async id => {
           this.remoteSessionId = id
           await this.delivery.bind(id)
+          if (this.handoff.state !== undefined) {
+            await this.handoff.save({
+              mode: 'local',
+              remoteSessionId: id,
+              ...(this.handoff.state.pendingContextBridge === undefined
+                ? {}
+                : { pendingContextBridge: this.handoff.state.pendingContextBridge }),
+            })
+          }
         },
         metadata: {
           dsh_session_id: String(this.id),
@@ -866,6 +1329,15 @@ export class QoderCloudAgent implements Agent {
       }, signal)
       this.remoteSessionId = created.id
       if (!this.delivery.binding) await this.delivery.bind(created.id)
+      if (this.handoff.state !== undefined && this.handoff.state.remoteSessionId !== created.id) {
+        await this.handoff.save({
+          mode: 'local',
+          remoteSessionId: created.id,
+          ...(this.handoff.state.pendingContextBridge === undefined
+            ? {}
+            : { pendingContextBridge: this.handoff.state.pendingContextBridge }),
+        })
+      }
       this.syncedAgentFingerprint = desiredFingerprint
     } else if (this.syncedAgentFingerprint !== desiredFingerprint) {
       await client.updateKernelSessionAgent(this.remoteSessionId, {
@@ -876,9 +1348,10 @@ export class QoderCloudAgent implements Agent {
 
     this.boundClient = client
     const id = this.remoteSessionId
-    const results = this.pendingToolResultsToFlush
+    const results = cloudSandbox ? [] : this.pendingToolResultsToFlush
     this.assertTurnPreset()
     let outbound: ManagedAgentsEventParamsUnion[]
+    let clearHandoffPreamble = false
     if (results.length) {
       if (this.delivery.stopping) {
         await this.flushAndStop(client, content, signal)
@@ -892,7 +1365,17 @@ export class QoderCloudAgent implements Agent {
       }
       outbound = await content.toolResults(results)
     } else {
-      outbound = await prepareUserEvents(admittedStepMessages, content, this.pendingForkPreamble)
+      const bridgeText = cloudSandbox
+        ? this.handoff.state?.pendingBootstrapPrompt
+        : this.handoff.state?.pendingContextBridge
+      const effectivePreamble: readonly ContentBlock[] | undefined = bridgeText
+        ? [{ type: 'text', text: bridgeText }, ...(this.pendingForkPreamble ?? [])]
+        : this.pendingForkPreamble
+      clearHandoffPreamble = bridgeText !== undefined
+      const effectiveMessages = admittedStepMessages.length > 0
+        ? admittedStepMessages
+        : [createUserMessage({ content: [{ type: 'text', text: 'Continue.' }], source: { kind: 'user' } })]
+      outbound = await prepareUserEvents(effectiveMessages, content, effectivePreamble)
     }
     if (!outbound.length) throw new LlmError('No input to send to Qoder Cloud Agents.', 'INVALID_REQUEST')
     const subscription = await sendWithStream(
@@ -904,6 +1387,9 @@ export class QoderCloudAgent implements Agent {
         this.pendingToolResultsToFlush = []
       }
       this.pendingForkPreamble = undefined
+      if (clearHandoffPreamble) {
+        await this.handoff.updateCursor(this.lastEventId, true)
+      }
       return subscription
     } catch (error) {
       await subscription.initialStream?.close().catch(() => {})
