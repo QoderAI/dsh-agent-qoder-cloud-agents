@@ -33,13 +33,13 @@
 
 ### 2. Qoder 系列 DSH 插件选型对比
 
-| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） | `@qoder-ai/dsh-qoder-bots`<br>（[常驻云电脑 Bot](https://github.com/QoderAI/dsh-qoder-bots)） |
-| --- | --- | --- | --- |
-| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） | Qoder 持久化共享云电脑（带远程浏览器） |
-| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 | 独立 Bot 桌面空间 + 可选挂载远端仓库 |
-| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` | Qoder PAT（按需配 `QODER_GIT_TOKEN`） |
-| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` | `>=0.2.0-0 <0.4.0` |
-| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 | 7×24 定时巡检、长期记忆库与浏览器人工接管 |
+| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） |
+| --- | --- | --- |
+| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） |
+| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 |
+| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` |
+| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` |
+| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 |
 
 > **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
 
