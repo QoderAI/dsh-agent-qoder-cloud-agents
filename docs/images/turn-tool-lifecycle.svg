@@ -1,142 +1,78 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 840" width="100%" height="100%" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 472" width="100%" height="100%" role="img" aria-labelledby="seq-title seq-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <title id="seq-title">单轮会话与本地 Custom Tool 回环时序</title>
+  <desc id="seq-desc">六步核心时序展示会话建连与指纹热更、先订阅 SSE 后投递输入、本机工具回环执行及回合收尾。</desc>
+
   <defs>
-    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="110%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.05"/>
-    </filter>
-    <linearGradient id="header-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="48%" stop-color="#4F46E5"/>
+    <linearGradient id="seq-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="50%" stop-color="#4F46E5"/>
       <stop offset="100%" stop-color="#0F766E"/>
     </linearGradient>
-    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#4F46E5"/>
+    <marker id="seq-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1D4ED8"/>
     </marker>
-    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="seq-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#C2410C"/>
     </marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="seq-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0F766E"/>
-    </marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1D4ED8"/>
     </marker>
   </defs>
 
-  <!-- Warm Editorial Canvas -->
-  <rect width="1440" height="840" rx="16" fill="#FAF9F5"/>
-  <rect x="0" y="0" width="1440" height="8" fill="url(#header-bar)"/>
+  <!-- Canvas -->
+  <rect width="1200" height="472" rx="16" fill="#FAF9F5"/>
+  <rect width="1200" height="6" fill="url(#seq-bar)"/>
 
-  <!-- Title Block -->
-  <text x="52" y="50" font-size="12" font-weight="700" letter-spacing="1.8" fill="#4F46E5">TURN &amp; CUSTOM TOOL LIFECYCLE  ·  WIRE PROTOCOL SEQUENCE</text>
-  <text x="52" y="88" font-size="27" font-weight="800" fill="#0F172A">单轮对话、本地 Custom Tool 回环与动态热更新时序</text>
-  <text x="52" y="118" font-size="14" fill="#475569">完整呈现会话初始化、SHA-256 指纹热更、SSE 增量推理、local__* 双向编解码本机执行与 /goal 多轮自驱收尾</text>
+  <!-- Header -->
+  <text x="44" y="48" font-size="24" font-weight="800" fill="#0F172A">单轮对话与本地工具回环时序（6 步核心链路）</text>
+  <text x="44" y="74" font-size="13.5" fill="#64748B">先订阅 SSE 再投递输入防丢包 · SHA-256 指纹步间按需热更 · 云端挂起等待本机审批执行</text>
 
-  <!-- Actor Header Cards -->
-  <g filter="url(#card-shadow)">
-    <!-- Actor 1: UI & Session -->
-    <rect x="64" y="142" width="244" height="62" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
-    <text x="186" y="168" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">本地 UI 与插件生态</text>
-    <text x="186" y="189" font-size="11.5" fill="#475569" text-anchor="middle">Web/Desktop · dsh-session · /goal</text>
+  <!-- 4 Actor Headers -->
+  <rect x="54" y="98" width="204" height="52" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
+  <text x="156" y="129" font-size="14.5" font-weight="800" fill="#1E3A8A" text-anchor="middle">本地 UI / 会话账本</text>
 
-    <!-- Actor 2: Kernel Driver -->
-    <rect x="414" y="142" width="268" height="62" rx="12" fill="#F3F0FF" stroke="#C4B5FD" stroke-width="1.4"/>
-    <text x="548" y="168" font-size="15" font-weight="700" fill="#4338CA" text-anchor="middle">QoderCloudAgentLoop</text>
-    <text x="548" y="189" font-size="11.5" fill="#475569" text-anchor="middle">Bridge · Projector · Client</text>
+  <rect x="348" y="98" width="224" height="52" rx="10" fill="#F3F0FF" stroke="#C4B5FD" stroke-width="1.4"/>
+  <text x="460" y="129" font-size="14.5" font-weight="800" fill="#4338CA" text-anchor="middle">QoderCloudAgentLoop</text>
 
-    <!-- Actor 3: Local Tool Executor -->
-    <rect x="788" y="142" width="248" height="62" rx="12" fill="#ECFDF5" stroke="#86EFAC" stroke-width="1.4"/>
-    <text x="912" y="168" font-size="15" font-weight="700" fill="#0F766E" text-anchor="middle">本机工具与安全围栏</text>
-    <text x="912" y="189" font-size="11.5" fill="#475569" text-anchor="middle">ctx.tools · 权限审批 · 本机 cwd</text>
+  <rect x="662" y="98" width="204" height="52" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
+  <text x="764" y="129" font-size="14.5" font-weight="800" fill="#0F766E" text-anchor="middle">本机工具与安全审批</text>
 
-    <!-- Actor 4: Cloud Control Plane -->
-    <rect x="1132" y="142" width="256" height="62" rx="12" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.4"/>
-    <text x="1260" y="168" font-size="15" font-weight="700" fill="#9A3412" text-anchor="middle">Qoder Cloud Agents</text>
-    <text x="1260" y="189" font-size="11.5" fill="#475569" text-anchor="middle">self_hosted · Sessions &amp; SSE</text>
-  </g>
+  <rect x="942" y="98" width="204" height="52" rx="10" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.4"/>
+  <text x="1044" y="129" font-size="14.5" font-weight="800" fill="#9A3412" text-anchor="middle">Qoder Cloud Agents</text>
 
-  <!-- Vertical Lifelines -->
-  <line x1="186" y1="204" x2="186" y2="804" stroke="#93C5FD" stroke-width="2" stroke-dasharray="6,5"/>
-  <line x1="548" y1="204" x2="548" y2="804" stroke="#C4B5FD" stroke-width="2" stroke-dasharray="6,5"/>
-  <line x1="912" y1="204" x2="912" y2="804" stroke="#86EFAC" stroke-width="2" stroke-dasharray="6,5"/>
-  <line x1="1260" y1="204" x2="1260" y2="804" stroke="#FDBA74" stroke-width="2" stroke-dasharray="6,5"/>
+  <!-- Lifelines -->
+  <line x1="156" y1="150" x2="156" y2="438" stroke="#BFDBFE" stroke-width="2" stroke-dasharray="5,5"/>
+  <line x1="460" y1="150" x2="460" y2="438" stroke="#DDD6FE" stroke-width="2" stroke-dasharray="5,5"/>
+  <line x1="764" y1="150" x2="764" y2="438" stroke="#A7F3D0" stroke-width="2" stroke-dasharray="5,5"/>
+  <line x1="1044" y1="150" x2="1044" y2="438" stroke="#FED7AA" stroke-width="2" stroke-dasharray="5,5"/>
 
-  <!-- ==================== PHASE 01: CREATE & HOT UPDATE ==================== -->
-  <rect x="44" y="218" width="1352" height="134" rx="12" fill="#FFFFFF" fill-opacity="0.72" stroke="#E2E8F0"/>
-  <rect x="60" y="230" width="96" height="22" rx="6" fill="#4F46E5"/>
-  <text x="108" y="245" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 01</text>
-  <text x="168" y="246" font-size="13.5" font-weight="700" fill="#0F172A">会话初始化与 SHA-256 指纹按需热更（支持 Plan 模式 / Skills 动态变更）</text>
+  <!-- Step 1 -->
+  <line x1="156" y1="186" x2="450" y2="186" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#seq-blue)"/>
+  <text x="304" y="178" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="middle">① 用户输入（采集最新工具集与 Plan 状态）</text>
 
-  <!-- 1.1 User submit -->
-  <line x1="186" y1="278" x2="538" y2="278" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="366" y="271" font-size="11.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">1. 用户输入 → agent/pre-step 采集最新上下文与工具集</text>
+  <!-- Step 2 -->
+  <line x1="460" y1="224" x2="1034" y2="224" stroke="#C2410C" stroke-width="2.2" marker-end="url(#seq-orange)"/>
+  <text x="752" y="216" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">② 建连 / SHA-256 指纹热更 → 先开 SSE 流，再投递 user.message</text>
 
-  <!-- 1.2 Create session -->
-  <line x1="548" y1="304" x2="1250" y2="304" stroke="#C2410C" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="297" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">2. 首轮新建：POST /sessions (agent: baseAgentId, environment: self_hosted)</text>
+  <!-- Step 3 (Highlight Local Tool Loop Box) -->
+  <rect x="424" y="246" width="656" height="142" rx="12" fill="#F0FDF4" fill-opacity="0.75" stroke="#86EFAC"/>
 
-  <!-- 1.3 Hot update -->
-  <line x1="548" y1="334" x2="1250" y2="334" stroke="#4F46E5" stroke-width="2" marker-end="url(#arrow-indigo)"/>
-  <text x="904" y="327" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#4338CA" text-anchor="middle">3. 指纹不一致时同步：POST /sessions/{id} (model, system, local__* custom tools)</text>
+  <line x1="1044" y1="276" x2="470" y2="276" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#seq-orange)"/>
+  <text x="752" y="268" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">③ SSE 流式输出思考，遇到工具调用下发 custom_tool_use (local__*)</text>
 
-  <!-- ==================== PHASE 02: INPUT & STREAMING ==================== -->
-  <rect x="44" y="362" width="1352" height="126" rx="12" fill="#FFFFFF" fill-opacity="0.72" stroke="#E2E8F0"/>
-  <rect x="60" y="374" width="96" height="22" rx="6" fill="#C2410C"/>
-  <text x="108" y="389" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 02</text>
-  <text x="168" y="390" font-size="13.5" font-weight="700" fill="#0F172A">输入投递与 SSE event_deltas 增量流式对齐（思考与正文零重复落盘）</text>
+  <!-- Step 4 -->
+  <line x1="460" y1="314" x2="754" y2="314" stroke="#0F766E" stroke-width="2.2" marker-end="url(#seq-teal)"/>
+  <text x="612" y="306" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">④ 解码还原工具名，本机审批并执行</text>
+  <line x1="764" y1="334" x2="470" y2="334" stroke="#0F766E" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#seq-teal)"/>
 
-  <!-- 2.1 POST events -->
-  <line x1="548" y1="418" x2="1250" y2="418" stroke="#C2410C" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="411" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">4. 先打开 SSE 流订阅，再 POST /sessions/{id}/events (user.message + 可选分叉上下文)</text>
+  <!-- Step 5 -->
+  <line x1="460" y1="372" x2="1034" y2="372" stroke="#0F766E" stroke-width="2.2" marker-end="url(#seq-teal)"/>
+  <text x="752" y="363" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">⑤ 回传 user.custom_tool_result 唤醒云端继续推理</text>
 
-  <!-- 2.2 SSE stream -->
-  <line x1="1260" y1="452" x2="558" y2="452" stroke="#C2410C" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="445" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">5. SSE streamEvents(event_deltas): agent.thinking + agent.message 增量流</text>
+  <!-- Step 6 -->
+  <line x1="1044" y1="416" x2="470" y2="416" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#seq-orange)"/>
+  <text x="752" y="408" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">⑥ 云端输出终态回复（end_turn）</text>
 
-  <!-- 2.3 UI stream projection -->
-  <line x1="548" y1="470" x2="196" y2="470" stroke="#1D4ED8" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-blue)"/>
-  <text x="366" y="463" font-size="12" font-weight="600" fill="#1E3A8A" text-anchor="middle">6. agent/assistant-stream 实时打字机渲染 + JSONL 落盘</text>
-
-  <!-- ==================== PHASE 03: LOCAL CUSTOM TOOL LOOP ==================== -->
-  <rect x="44" y="502" width="1352" height="168" rx="12" fill="#F0FDF4" fill-opacity="0.7" stroke="#86EFAC" stroke-width="1.3"/>
-  <rect x="60" y="514" width="96" height="22" rx="6" fill="#0F766E"/>
-  <text x="108" y="529" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 03</text>
-  <text x="168" y="530" font-size="13.5" font-weight="700" fill="#0F172A">本地 Custom Tool 回环执行（云端挂起等待，100% 在用户宿主机执行）</text>
-
-  <!-- 3.1 custom_tool_use -->
-  <line x1="1260" y1="558" x2="558" y2="558" stroke="#C2410C" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="551" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">7. SSE 下发 agent.custom_tool_use(local__read) + status_idle(requires_action)</text>
-
-  <!-- 3.2 decode & execute locally -->
-  <line x1="548" y1="590" x2="902" y2="590" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
-  <text x="730" y="583" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">8. 解码 local__read → read，调用 ctx.tools.execute</text>
-
-  <!-- 3.3 approval & cwd badge -->
-  <rect x="926" y="574" width="314" height="32" rx="8" fill="#FFFFFF" stroke="#6EE7B7"/>
-  <text x="1083" y="594" font-size="11.5" font-weight="600" fill="#0F766E" text-anchor="middle">本机权限审批 + Pre/Post Hook + 读写本机 cwd / MCP</text>
-
-  <!-- 3.4 return tool output -->
-  <line x1="912" y1="622" x2="558" y2="622" stroke="#0F766E" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-teal)"/>
-  <text x="730" y="615" font-size="12" font-weight="600" fill="#0F766E" text-anchor="middle">9. 返回原生工具输出与 UI 卡片元数据（缺失工具兜底 is_error）</text>
-
-  <!-- 3.5 send user.custom_tool_result -->
-  <line x1="548" y1="652" x2="1250" y2="652" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
-  <text x="904" y="645" font-family="Menlo, monospace" font-size="11.5" font-weight="700" fill="#0F766E" text-anchor="middle">10. POST /sessions/{id}/events (user.custom_tool_result) 唤醒云端进入下一 Step</text>
-
-  <!-- ==================== PHASE 04: TURN COMPLETION & GOAL STEERING ==================== -->
-  <rect x="44" y="684" width="1352" height="122" rx="12" fill="#FFFFFF" fill-opacity="0.72" stroke="#E2E8F0"/>
-  <rect x="60" y="696" width="96" height="22" rx="6" fill="#1E3A8A"/>
-  <text x="108" y="711" font-family="Menlo, monospace" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 04</text>
-  <text x="168" y="712" font-size="13.5" font-weight="700" fill="#0F172A">回合收尾、/goal 多轮自驱与取消中断治理</text>
-
-  <!-- 4.1 end_turn -->
-  <line x1="1260" y1="742" x2="558" y2="742" stroke="#C2410C" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="904" y="735" font-family="Menlo, monospace" font-size="11.5" font-weight="600" fill="#9A3412" text-anchor="middle">11. SSE 下发 session.status_idle(stop_reason: "end_turn")</text>
-
-  <!-- 4.2 turn-stopping & TurnEnd -->
-  <line x1="548" y1="774" x2="196" y2="774" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="368" y="767" font-size="11.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">12. 触发 agent/turn-stopping（/goal 续跑或落盘 TurnEnd）</text>
-
-  <!-- Right-bottom resilience note -->
-  <rect x="748" y="756" width="628" height="34" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
-  <text x="1062" y="777" font-size="11.5" font-weight="600" fill="#334155" text-anchor="middle">故障与中断保护：SSE 闪断凭 lastSeenEventId 幂等重连  ·  用户点击停止同步触发本机 Abort 与云端 sessions.cancel</text>
+  <line x1="460" y1="432" x2="166" y2="432" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#seq-blue)"/>
+  <text x="304" y="424" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="middle">落盘 JSONL / 触发 /goal 收尾</text>
 </svg>

@@ -3,7 +3,9 @@
 [![npm version](https://img.shields.io/npm/v/@qoder-ai/dsh-agent-qoder-cloud-agents)](https://www.npmjs.com/package/@qoder-ai/dsh-agent-qoder-cloud-agents)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「云端大脑 + 本机双手」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
+**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「大脑在云端 + 手脚在本机」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
+
+![大脑在云端思考规划，手脚在本机干活闯关](./docs/images/brain-in-cloud-hands-on-host.svg)
 
 | 解耦方式 | 云端沙箱冷启动 | 工具与 MCP 执行位置 | 原生 UI / 审批 / 插件兼容度 | 本机网络要求 |
 | :---: | :---: | :---: | :---: | :---: |
@@ -14,10 +16,11 @@
 ## 目录
 
 - [一、适用场景与插件选型](#一适用场景与插件选型)
-- [二、快速上手（安装、配置 PAT 与日常使用）](#二快速上手安装配置-pat-与日常使用)
-- [三、系统架构与核心协议设计](#三系统架构与核心协议设计)
-- [四、二次开发、测试与发版指南](#四二次开发测试与发版指南)
-- [五、常见故障排查速查](#五常见故障排查速查)
+- [二、能力全景地图与 DSH 原生能力对比](#二能力全景地图与-dsh-原生能力对比)
+- [三、快速上手（安装、配置 PAT 与日常使用）](#三快速上手安装配置-pat-与日常使用)
+- [四、系统架构与核心协议设计](#四系统架构与核心协议设计)
+- [五、二次开发、测试与发版指南](#五二次开发测试与发版指南)
+- [六、常见故障排查速查](#六常见故障排查速查)
 
 ---
 
@@ -33,19 +36,40 @@
 
 ### 2. Qoder 系列 DSH 插件选型对比
 
-| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） | `@qoder-ai/dsh-qoder-bots`<br>（[常驻云电脑 Bot](https://github.com/QoderAI/dsh-qoder-bots)） |
-| --- | --- | --- | --- |
-| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） | Qoder 持久化共享云电脑（带远程浏览器） |
-| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 | 独立 Bot 桌面空间 + 可选挂载远端仓库 |
-| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` | Qoder PAT（按需配 `QODER_GIT_TOKEN`） |
-| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` | `>=0.2.0-0 <0.4.0` |
-| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 | 7×24 定时巡检、长期记忆库与浏览器人工接管 |
+| 维度 | `@qoder-ai/dsh-agent-qoder-cloud-agents`<br>（**内核驱动 · 本仓库**） | `@qoder-ai/dsh-qoder-cloud-agents`<br>（[云端沙箱模式](https://github.com/QoderAI/dsh-qoder-cloud-agents)） |
+| --- | --- | --- |
+| **执行面位置** | **本机工作区直接执行** | Qoder 云端托管容器（`/data/workspace`） |
+| **代码同步方式** | 直接操作本地目录（含未提交改动） | 挂载远端 Git `origin`，改完推送新分支 |
+| **所需令牌** | 仅需 Qoder PAT | Qoder PAT + `QODER_GIT_TOKEN` |
+| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` |
+| **最佳定位** | **主力本地 IDE / 工作台交互式编码** | 后台异步委派、不占本机资源的远端分支任务 |
 
 > **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
 
 ---
 
-## 二、快速上手（安装、配置 PAT 与日常使用）
+## 二、能力全景地图与 DSH 原生能力对比
+
+插件通过声明式 Bundle 叠合将两个 Qoder 预设（`qoder-local`、`qoder-chat`）与 DSH 原版预设（`Standard`、`PTC`、`Chat`、`Minimal`、`Cordis`）运行在**同一个宿主进程**中：日常编码在 `qoder-local` 下 **100% 复用 DSH 原生本地工具链与安全审批**，同时获得 Qoder 云端推理与计量能力；需要切回原版预设时无需卸载插件或重启服务。
+
+![能力全景地图：Qoder Cloud Agents 内核驱动 vs DeepSeek Harness 原生能力](./docs/images/capability-map.svg)
+
+| 能力域 / 具体能力 | DSH 原版预设<br>（`Standard` / `PTC` / `Chat`） | Qoder 本地工作区<br>（`qoder-local` · 默认） | Qoder Chat<br>（`qoder-chat`） | 实现机制与差异说明 |
+| --- | --- | --- | --- | --- |
+| **模型目录、推理档位与失效回退** | DeepSeek 账号 / API Key 或自定义第三方供应商 | **✦ 云端增益**<br>实时 `/models` + `Auto` + 推理档位（`Low..Max`） | **✦ 云端增益**<br>同 `qoder-local` | 按预设隔离模型菜单；历史会话持久化的模型在当前账号不可用时，发消息前自动对齐回退至可用档位 |
+| **计费可观测与会话标题生成** | 本地统计输入/输出 Tokens；`session-title-llm` 调 LLM 起标题 | **✦ 云端增益 / ⇄ 桥接替换**<br>菜单显示倍率（`0.3×` / `0×`），底栏显示会话累计 **`Credits`** | **✦ 云端增益 / ⇄ 桥接替换**<br>同 `qoder-local` | 累计 `Credits` 续聊保留、分叉独立统计；标题改用本地确定性生成，避免每开新会话额外创建云端 Session |
+| **本机 Shell、后台任务与文件读写检索** | `Standard / PTC` 启用 `bash / pwsh`、`jobs`、`fs`（含 `apply_patch`）、`fs-search`；`Chat` 禁用 | **✓ 100% 原生继承**<br>直接操作本机工作区（含未提交代码） | **安全隔离（禁用）**<br>零本机暴露 | `qoder-local` 经 `local__*` 双向编解码回环至本机 `ctx.tools.execute`（`fs` 固定 `applyPatch: false`，使用 `read / write / edit`） |
+| **文档套件、产物展示、桌面操作与插件管理** | `dsh-tool-document`（Office / PDF）、`present`、`cua`、`plugin-manager` | **✓ 100% 原生继承** | **安全隔离（禁用）** | 宿主已挂载工具自动归一化为 `custom` 工具契约（单会话上限 **127 个**本机工具 + 1 个禁用的内置工具集声明） |
+| **规划与多轮自驱（`Plan`、`/goal`、`AGENTS.md`、`Skills`、`Todo`、`AskUser`）** | `Standard / PTC` 原生支持 | **✓ 100% 原生继承** | 仅纯对话问答 | 进出 `Plan` 模式或动态加载 `Skill` 时按 SHA-256 指纹步间热更云端 `system` 与工具表；完整派发 `agent/turn-stopping` 驱动 `/goal` 收敛 |
+| **MCP（本地 `stdio` / 企业内网）、子智能体、Team 与定时任务** | `dsh-mcp-manager`、`subagent`（`spawn` + `subagent-fork`）、`agent-team`、`schedule` | **✓ 原生继承（子代理走 `spawn`）** | **安全隔离（禁用）** | `mcp__*` 自动转义为 `local__mcp__*`，直连本机 VPN 与内网服务；每个 `spawn` 子智能体独立绑定云端 Session（停用进程内 `tool-subagent-fork`） |
+| **联网搜索与网页抓取** | 宿主 `dsh-tool-web`（需配置 DeepSeek 或第三方搜索凭据） | **✓ 原生继承**<br>复用宿主 `dsh-tool-web` | **✦ 云端增益**<br>免配 Key 启用云端 `WebSearch` + `WebFetch` | `qoder-local` 可由本机直接抓取内网可达 URL；`qoder-chat` 不传 `cwd`、不挂本地工具，并反向校验服务端工具快照防提示词注入越权 |
+| **多模态图片输入与工具读图** | 取决于所选原生模型视觉能力 | **⇄ 桥接替换**<br>用户发图 + 本机工具回传图片 | **⇄ 桥接替换**<br>用户发图（粘贴 / 拖拽） | 自动识别模型 `is_vl` 能力；单次最多 **60 张 / ≤ 32 MiB**（单张 ≤ 2 MiB 且内联累计 ≤ 10 MiB 走 Base64，超阈值自动走 Qoder Files API 上传 `file_id`） |
+| **长对话上下文治理与 PTC 脚本编排** | 本机 `compaction-basic`、`/compact`、`tool-result-pruner`；支持 `tool-registry-ptc` / `workflow-ptc` | **⇄ 云端托管 / ⊘ 停用 PTC** | **⇄ 云端托管** | Qoder 预设由云端 Session 原生维护长上下文（免除本机摘要损耗与结果截断）；宿主仍保留 `ptc-runtime` 服务，切回原版 `PTC` / `Standard` 立即可用 |
+| **工作台 UI、安全审批、断点对账与分叉（`Fork`）** | Web / 桌面端 / 扫码远程工作台、`dsh-sandbox-policy` + `ui-approval`、JSONL 持久化、分叉 | **✓ 100% 原生继承 + 云端对账增强** | **✓ 原生继承** | 完整保留文件树 / Git Diff / 终端 / 审批弹窗；新增工具回执幂等账本（崩溃重启不重跑工具）、双向取消联动与无预设旧原生历史自动切回 `Standard` 保护 |
+
+---
+
+## 三、快速上手（安装、配置 PAT 与日常使用）
 
 ### 1. 环境前置要求
 
@@ -122,7 +146,7 @@ chmod 600 ~/.dsh/.env
 
 ---
 
-## 三、系统架构与核心协议设计
+## 四、系统架构与核心协议设计
 
 ![系统分层与手脑分离总体架构](./docs/images/architecture-overview.svg)
 
@@ -150,21 +174,9 @@ chmod 600 ~/.dsh/.env
 - **保留工具名 `local__*` 双向透明编解码**：Qoder 服务端禁止客户端 `custom` 工具使用内置保留名（如 `bash`、`read`、`WebSearch`、`advisor`、`VideoGen`、`video_gen` 等 19 个大小写不敏感名称）及 `mcp__` 前缀。[`src/tools-bridge.ts`](./src/tools-bridge.ts) 出向自动编码为 `local__<name>`（并对字面量 `local__` 前缀做对称转义），[`src/event-projector.ts`](./src/event-projector.ts) 入向自动解码还原；遇到未知或已卸载工具时兜底回传 `is_error: true`，防止云端会话死锁在 `requires_action`。
 - **幂等回执账本与断点续连**：[`src/remote-delivery.ts`](./src/remote-delivery.ts) 在本地会话事件流中持久化远端绑定、待回传工具结果及幂等键；进程崩溃或网络中断重启后，先通过 `listSessionEvents` 核对远端回执，未送达时复用原幂等键补发、已送达则直接跳过，绝不重复执行有副作用的本机工具。
 
-### 3. 原生插件生态兼容矩阵
-
-| 能力域 / 上游包 | 兼容状态 | 运行机制说明 |
-| --- | :---: | --- |
-| 工作台 UI / 文件树 / 内置终端 / 文档预览 / Git 变更卡片 | ✅ 原生支持 | 直接读写本机 `cwd` 文件系统并消费 `dsh-session` 标准事件流 |
-| 本机基础工具（`dsh-tool-bash` / `pwsh` / `fs` / `fs-search` / `jobs` / `document`） | ✅ 原生支持 | 经 `local__*` 双向编解码回环至本机 `ctx.tools.execute` 执行 |
-| 交互与治理工具（`dsh-tool-ask-user` / `todo` / `schedule` / `present`） | ✅ 原生支持 | 100% 复用原生交互问答卡片、待办列表与定时触发能力 |
-| 复合模式插件（`dsh-plan-mode`、`/goal`、`AGENTS.md`、`dsh-tool-skill`） | ✅ 原生支持 | 步间 SHA-256 指纹热更 `system` / `tools`，配合 `agent/turn-stopping` 多轮自驱 |
-| 子智能体协作（`dsh-tool-subagent` `spawn`、`dsh-agent-team`） | ✅ 原生支持 | 每个子智能体经 `ctx.agents.create()` 自动映射为独立云端 Session |
-| 本地与内网 MCP（`dsh-mcp-manager`）及安全审批（`dsh-sandbox-policy`） | ✅ 原生支持 | 宿主机直连本地 `stdio` 或企业内网 MCP，调用前强制经过本机权限审批 |
-| DSH 宿主层上下文压缩与 PTC 脚本编排 | ⛔ Qoder 预设未启用 | Qoder 预设由云端管理长上下文；原版 `Standard` / `PTC` 预设完整保留各自压缩与 PTC 能力 |
-
 ---
 
-## 四、二次开发、测试与发版指南
+## 五、二次开发、测试与发版指南
 
 ### 1. 源码目录与模块职责
 
@@ -225,7 +237,7 @@ node ./lib/bin.js status --profile qoder-web --port 3180
 
 ---
 
-## 五、常见故障排查速查
+## 六、常见故障排查速查
 
 | 现象 / 报错信息 | 根因定位 | 处理方式 |
 | --- | --- | --- |

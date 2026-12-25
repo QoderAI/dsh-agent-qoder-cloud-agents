@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 476" width="100%" height="100%" role="img" aria-labelledby="cap-title cap-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <title id="cap-title">能力全景地图：Qoder Cloud Agents 内核驱动 vs DSH 原生能力</title>
+  <desc id="cap-desc">三栏概览 Qoder 云端新增能力、100% 原生继承的 DeepSeek Harness 本机能力，以及云端桥接项与仅原版预设启用项。</desc>
+
+  <defs>
+    <linearGradient id="cap-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#C2410C"/>
+      <stop offset="45%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="476" rx="16" fill="#FAF9F5"/>
+  <rect width="1200" height="6" fill="url(#cap-bar)"/>
+
+  <!-- Header -->
+  <text x="44" y="48" font-size="24" font-weight="800" fill="#0F172A">能力地图：对比 DeepSeek Harness 原生能力</text>
+  <text x="44" y="74" font-size="13.5" fill="#64748B">同一进程内双预设与原版预设并存 — 绝大多数本机工具与交互 100% 原生复用，推理与长上下文升级为云端驱动</text>
+
+  <!-- ==================== COLUMN 1: QODER CLOUD GAINS (x=44, w=300) ==================== -->
+  <rect x="44" y="98" width="300" height="344" rx="16" fill="#FFFBF5" stroke="#FDBA74" stroke-width="1.5"/>
+  <rect x="64" y="118" width="92" height="26" rx="6" fill="#FFF7ED" stroke="#EA580C"/>
+  <text x="110" y="135" font-size="12" font-weight="700" fill="#C2410C" text-anchor="middle">✦ 云端增益</text>
+  <text x="166" y="136" font-size="15" font-weight="800" fill="#0F172A">插件独有新增</text>
+
+  <g font-size="13" font-weight="600" fill="#0F172A">
+    <rect x="64" y="162" width="260" height="42" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <circle cx="84" cy="183" r="4" fill="#EA580C"/>
+    <text x="98" y="188">实时 /models 与 Auto 选模</text>
+
+    <rect x="64" y="214" width="260" height="42" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <circle cx="84" cy="235" r="4" fill="#EA580C"/>
+    <text x="98" y="240">推理强度档位（Low .. Max）</text>
+
+    <rect x="64" y="266" width="260" height="42" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <circle cx="84" cy="287" r="4" fill="#EA580C"/>
+    <text x="98" y="292">倍率（0.3×）与累计 Credits</text>
+
+    <rect x="64" y="318" width="260" height="42" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <circle cx="84" cy="339" r="4" fill="#EA580C"/>
+    <text x="98" y="344">0 ms 免容器冷启（self_hosted）</text>
+
+    <rect x="64" y="370" width="260" height="42" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+    <circle cx="84" cy="391" r="4" fill="#EA580C"/>
+    <text x="98" y="396">Qoder Chat 免配 Key 云端联网</text>
+  </g>
+
+  <!-- ==================== COLUMN 2: 100% NATIVE INHERITED (x=364, w=472) ==================== -->
+  <rect x="364" y="98" width="472" height="344" rx="16" fill="#F3FBF8" stroke="#6EE7B7" stroke-width="1.6"/>
+  <rect x="386" y="118" width="96" height="26" rx="6" fill="#ECFDF5" stroke="#059669"/>
+  <text x="434" y="135" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">✓ 原生继承</text>
+  <text x="494" y="136" font-size="15" font-weight="800" fill="#0F172A">100% 复用 DSH 本机能力（qoder-local）</text>
+
+  <!-- Group A: Local Coding & OS Tools -->
+  <rect x="386" y="162" width="428" height="80" rx="12" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <text x="404" y="186" font-size="12.5" font-weight="800" fill="#0F766E">本机编码与系统工具</text>
+  <g font-size="12" font-weight="600" fill="#0F172A" text-anchor="middle">
+    <rect x="404" y="198" width="88" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="448" y="217">Bash / Pwsh</text>
+    <rect x="500" y="198" width="102" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="551" y="217">文件读写与检索</text>
+    <rect x="610" y="198" width="80" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="650" y="217">后台 Jobs</text>
+    <rect x="698" y="198" width="98" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="747" y="217">Office / CUA</text>
+  </g>
+
+  <!-- Group B: Planning, MCP & Multi-Agent -->
+  <rect x="386" y="254" width="428" height="80" rx="12" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <text x="404" y="278" font-size="12.5" font-weight="800" fill="#0F766E">规划自驱、MCP 与多智能体</text>
+  <g font-size="12" font-weight="600" fill="#0F172A" text-anchor="middle">
+    <rect x="404" y="290" width="80" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="444" y="309">Plan 模式</text>
+    <rect x="492" y="290" width="82" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="533" y="309">/goal 自驱</text>
+    <rect x="582" y="290" width="110" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="637" y="309">本地 &amp; 内网 MCP</text>
+    <rect x="700" y="290" width="96" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="748" y="309">Skills / 子代理</text>
+  </g>
+
+  <!-- Group C: Workbench UI, Security & Session -->
+  <rect x="386" y="346" width="428" height="78" rx="12" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <text x="404" y="370" font-size="12.5" font-weight="800" fill="#0F766E">工作台 UI、安全审批与会话持久化</text>
+  <g font-size="12" font-weight="600" fill="#0F172A" text-anchor="middle">
+    <rect x="404" y="382" width="100" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="454" y="401">Web / 桌面端</text>
+    <rect x="512" y="382" width="96" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="560" y="401">沙箱审批弹窗</text>
+    <rect x="616" y="382" width="92" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="662" y="401">断点与 Fork</text>
+    <rect x="716" y="382" width="80" height="30" rx="7" fill="#ECFDF5"/>
+    <text x="756" y="401">原版并存</text>
+  </g>
+
+  <!-- ==================== COLUMN 3: BRIDGED + STOCK-ONLY (x=856, w=300) ==================== -->
+  <!-- Top Box: Cloud / Protocol Bridged -->
+  <rect x="856" y="98" width="300" height="206" rx="16" fill="#F6F7FF" stroke="#C7D2FE" stroke-width="1.5"/>
+  <rect x="876" y="118" width="92" height="26" rx="6" fill="#EEF2FF" stroke="#4F46E5"/>
+  <text x="922" y="135" font-size="12" font-weight="700" fill="#4338CA" text-anchor="middle">⇄ 桥接替换</text>
+  <text x="978" y="136" font-size="15" font-weight="800" fill="#0F172A">云端或协议层接管</text>
+
+  <g font-size="12.5" font-weight="600" fill="#0F172A">
+    <rect x="876" y="158" width="260" height="38" rx="9" fill="#FFFFFF" stroke="#C7D2FE"/>
+    <text x="894" y="182">长上下文由云端托管（免摘要截断）</text>
+
+    <rect x="876" y="204" width="260" height="38" rx="9" fill="#FFFFFF" stroke="#C7D2FE"/>
+    <text x="894" y="228">local__* 工具名透明编解码（≤127）</text>
+
+    <rect x="876" y="250" width="260" height="38" rx="9" fill="#FFFFFF" stroke="#C7D2FE"/>
+    <text x="894" y="274">图片自动分流（Base64 / Files API）</text>
+  </g>
+
+  <!-- Bottom Box: Stock Preset Only -->
+  <rect x="856" y="318" width="300" height="124" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="876" y="336" width="100" height="26" rx="6" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="926" y="353" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">⊘ 仅原版预设</text>
+  <text x="986" y="354" font-size="14" font-weight="700" fill="#334155">切回原版立即可用</text>
+
+  <rect x="876" y="374" width="260" height="50" rx="9" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="894" y="396" font-size="12.5" font-weight="600" fill="#334155">PTC 脚本编排 · /compact 压缩</text>
+  <text x="894" y="414" font-size="11" fill="#64748B">切至 Standard / PTC 预设无需卸载插件</text>
+</svg>
