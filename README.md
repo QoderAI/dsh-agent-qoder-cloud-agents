@@ -3,7 +3,9 @@
 [![npm version](https://img.shields.io/npm/v/@qoder-ai/dsh-agent-qoder-cloud-agents)](https://www.npmjs.com/package/@qoder-ai/dsh-agent-qoder-cloud-agents)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「云端大脑 + 本机双手」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
+**Qoder Cloud Agents 内核驱动**是一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的 **「大脑在云端 + 手脚在本机」** 内核驱动插件。它通过声明式 Bundle 叠合（[`cordis.patch.yml`](./cordis.patch.yml)）将长上下文模型推理交由 **Qoder Cloud Agents** 云端编排（基于 `self_hosted` 免容器模式，**0 ms 沙箱冷启动**），同时将终端命令、文件读写、Git 操作、MCP 调用与安全审批 **100% 保留在开发者本机工作区执行**。
+
+![大脑在云端思考规划，手脚在本机干活闯关](./docs/images/brain-in-cloud-hands-on-host.svg)
 
 | 解耦方式 | 云端沙箱冷启动 | 工具与 MCP 执行位置 | 原生 UI / 审批 / 插件兼容度 | 本机网络要求 |
 | :---: | :---: | :---: | :---: | :---: |

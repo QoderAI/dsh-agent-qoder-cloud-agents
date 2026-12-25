@@ -1,0 +1,278 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 768" width="100%" height="100%" role="img" aria-labelledby="bch-title bch-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <title id="bch-title">大脑在云端，手脚在本机 — Qoder Cloud Agents 内核驱动工作原理图</title>
+  <desc id="bch-desc">左侧展示位于云端的 Qoder Cloud Agents 大脑负责多模型推理与会话记忆（0 ms 免容器冷启动），中间通过出向 HTTPS 与 SSE 神经回路跨越本机安全边界，右侧展示位于开发者本机的双手与双脚直接读写未提交代码、执行终端命令、直连企业内网 MCP 并接受用户权限审批。</desc>
+
+  <defs>
+    <linearGradient id="top-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#C2410C"/>
+      <stop offset="48%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="cloud-zone-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="100%" stop-color="#FFF4E6"/>
+    </linearGradient>
+    <linearGradient id="local-zone-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F6FCF9"/>
+      <stop offset="100%" stop-color="#E7F7F0"/>
+    </linearGradient>
+    <linearGradient id="brain-glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFEDD5"/>
+      <stop offset="100%" stop-color="#FED7AA"/>
+    </linearGradient>
+    <linearGradient id="screen-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <marker id="arrow-cmd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#C2410C"/>
+    </marker>
+    <marker id="arrow-res" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0F766E"/>
+    </marker>
+  </defs>
+
+  <!-- Warm Editorial Paper Canvas -->
+  <rect width="1440" height="768" rx="16" fill="#FAF9F5"/>
+  <rect x="0" y="0" width="1440" height="8" fill="url(#top-accent)"/>
+
+  <!-- Header -->
+  <text x="52" y="48" font-family="Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.6" fill="#C2410C">BRAIN IN THE CLOUD  ·  HANDS &amp; FEET ON YOUR MACHINE</text>
+  <text x="52" y="84" font-size="27" font-weight="800" fill="#0F172A">大脑在云端思考规划，手脚在本机干活闯关</text>
+  <text x="52" y="112" font-size="14" fill="#475569">云端只管长上下文推理（0 ms 免容器冷启），读写未提交代码、跑终端单测、连公司内网与审批控制 100% 留在你的电脑</text>
+
+  <!-- ==================== CENTER TRUST BOUNDARY & CONNECTORS (drawn before cards where needed) ==================== -->
+  <!-- Security Boundary Vertical Line -->
+  <line x1="664" y1="148" x2="664" y2="720" stroke="#94A3B8" stroke-width="2" stroke-dasharray="7,6"/>
+
+  <!-- ==================== LEFT ZONE: CLOUD BRAIN ==================== -->
+  <rect x="48" y="140" width="464" height="584" rx="16" fill="url(#cloud-zone-bg)" stroke="#FDBA74" stroke-width="1.6"/>
+
+  <!-- Left Zone Header -->
+  <rect x="72" y="164" width="84" height="24" rx="6" fill="#C2410C"/>
+  <text x="114" y="180" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">云端大脑</text>
+  <text x="168" y="182" font-size="18" font-weight="800" fill="#0F172A">Qoder Cloud Agents</text>
+  <text x="72" y="206" font-size="12.5" fill="#9A3412">负责「想清楚下一步做什么」 · 不碰本机文件与内网凭据</text>
+
+  <!-- Vivid Cloud + Neural Brain Illustration -->
+  <g transform="translate(280, 330) scale(0.88)">
+    <!-- Soft outer aura -->
+    <ellipse cx="0" cy="6" rx="176" ry="88" fill="#FFEDD5" fill-opacity="0.55"/>
+
+    <!-- Sculpted Cloud Silhouette -->
+    <path d="M -112,48
+             C -146,48 -168,24 -168,-6
+             C -168,-34 -148,-56 -120,-60
+             C -110,-94 -76,-116 -36,-116
+             C -4,-116 24,-102 40,-78
+             C 52,-86 68,-90 84,-90
+             C 122,-90 152,-62 154,-26
+             C 172,-16 182,2 182,20
+             C 182,42 162,48 136,48 Z"
+          fill="#FFFFFF" stroke="#EA580C" stroke-width="2.4"/>
+
+    <!-- Neural Brain Left & Right Hemispheres inside the Cloud -->
+    <g transform="translate(4, -22)">
+      <!-- Left Hemisphere -->
+      <path d="M -4,-56
+               C -28,-62 -54,-50 -62,-28
+               C -76,-22 -84,-6 -80,12
+               C -86,28 -76,46 -56,50
+               C -46,60 -22,60 -4,48 Z"
+            fill="url(#brain-glow)" stroke="#C2410C" stroke-width="2.4" stroke-linejoin="round"/>
+      <!-- Right Hemisphere -->
+      <path d="M 4,-56
+               C 28,-62 54,-50 62,-28
+               C 76,-22 84,-6 80,12
+               C 86,28 76,46 56,50
+               C 46,60 22,60 4,48 Z"
+            fill="url(#brain-glow)" stroke="#C2410C" stroke-width="2.4" stroke-linejoin="round"/>
+
+      <!-- Brain Gyri / Neural Circuit Folds -->
+      <path d="M -56,-18 C -38,-24 -26,-12 -14,-18" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+      <path d="M -64,10 C -44,4 -32,18 -14,10" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+      <path d="M -46,34 C -32,26 -22,34 -12,28" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+
+      <path d="M 56,-18 C 38,-24 26,-12 14,-18" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 64,10 C 44,4 32,18 14,10" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 46,34 C 32,26 22,34 12,28" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+
+      <!-- Neural Synapse Nodes & Connections -->
+      <line x1="-38" y1="-36" x2="-18" y2="-18" stroke="#EA580C" stroke-width="1.6"/>
+      <line x1="-18" y1="-18" x2="-36" y2="8" stroke="#EA580C" stroke-width="1.6"/>
+      <line x1="38" y1="-36" x2="18" y2="-18" stroke="#EA580C" stroke-width="1.6"/>
+      <line x1="18" y1="-18" x2="36" y2="8" stroke="#EA580C" stroke-width="1.6"/>
+
+      <circle cx="-38" cy="-36" r="4.5" fill="#C2410C"/>
+      <circle cx="-18" cy="-18" r="4.5" fill="#F59E0B" stroke="#C2410C" stroke-width="1.5"/>
+      <circle cx="-36" cy="8" r="4.5" fill="#C2410C"/>
+      <circle cx="38" cy="-36" r="4.5" fill="#C2410C"/>
+      <circle cx="18" cy="-18" r="4.5" fill="#F59E0B" stroke="#C2410C" stroke-width="1.5"/>
+      <circle cx="36" cy="8" r="4.5" fill="#C2410C"/>
+    </g>
+
+    <!-- Floating Zero-Container Badge -->
+    <rect x="-112" y="34" width="224" height="30" rx="15" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+    <circle cx="-92" cy="49" r="4.5" fill="#EA580C"/>
+    <text x="10" y="53.5" font-size="13" font-weight="700" fill="#9A3412" text-anchor="middle">self_hosted · 0 ms 免容器冷启</text>
+  </g>
+
+  <!-- Brain Capability Cards -->
+  <rect x="72" y="420" width="416" height="84" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+  <rect x="72" y="420" width="6" height="84" rx="3" fill="#C2410C"/>
+  <text x="92" y="448" font-size="14.5" font-weight="700" fill="#0F172A">多模型深度推理与任务拆解</text>
+  <text x="92" y="471" font-size="12" fill="#334155">按会话动态选择 Auto / 旗舰模型与推理强度，规划编码与排障步骤，</text>
+  <text x="92" y="490" font-size="12" fill="#334155">实时展示计费倍率（如 0.3×）与累计 Credits。</text>
+
+  <rect x="72" y="518" width="416" height="84" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+  <rect x="72" y="518" width="6" height="84" rx="3" fill="#EA580C"/>
+  <text x="92" y="546" font-size="14.5" font-weight="700" fill="#0F172A">云端管理长对话上下文与记忆</text>
+  <text x="92" y="569" font-size="12" fill="#334155">跨轮次维护会话状态；需要操作本机时下发工具意图并挂起等待，</text>
+  <text x="92" y="588" font-size="12" fill="#334155">重启服务自动续接同一会话，分叉（Fork）自动隔离新会话。</text>
+
+  <rect x="72" y="616" width="416" height="84" rx="10" fill="#FFFFFF" stroke="#FED7AA"/>
+  <rect x="72" y="616" width="6" height="84" rx="3" fill="#F97316"/>
+  <text x="92" y="644" font-size="14.5" font-weight="700" fill="#0F172A">不拉起云端沙箱 · 无需上传仓库令牌</text>
+  <text x="92" y="667" font-size="12" fill="#334155">云端关闭内置容器工具集（除 Qoder Chat 纯联网检索外），无需</text>
+  <text x="92" y="686" font-size="12" fill="#334155">提前 git push，也无需配置任何代码平台 QODER_GIT_TOKEN。</text>
+
+  <!-- ==================== CENTER: NEURAL NERVE BRIDGE & TRUST SHIELD ==================== -->
+  <!-- Trust Boundary Shield Card -->
+  <rect x="540" y="156" width="248" height="78" rx="12" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <g transform="translate(566, 195)">
+    <path d="M 0,-16 L 13,-11 L 13,1 C 13,10 7,16 0,19 C -7,16 -13,10 -13,1 L -13,-11 Z" fill="#EFF6FF" stroke="#1E3A8A" stroke-width="2"/>
+    <path d="M -4.5,1 L -1,4.5 L 5.5,-3" fill="none" stroke="#1E3A8A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="590" y="183" font-size="13.5" font-weight="800" fill="#0F172A">本机安全边界</text>
+  <text x="590" y="203" font-size="11.5" fill="#334155">完整仓库 · SSH 私钥</text>
+  <text x="590" y="220" font-size="11.5" fill="#334155">内网凭据 100% 留在本机</text>
+
+  <!-- Signal 1: Brain -> Hands (Command) -->
+  <line x1="512" y1="348" x2="812" y2="348" stroke="#C2410C" stroke-width="3" marker-end="url(#arrow-cmd)"/>
+  <rect x="536" y="276" width="256" height="58" rx="10" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.4"/>
+  <text x="664" y="299" font-size="13" font-weight="800" fill="#9A3412" text-anchor="middle">① 大脑发令（动作意图）</text>
+  <text x="664" y="320" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#C2410C" text-anchor="middle">SSE: thinking + custom_tool_use</text>
+
+  <!-- Signal 2: Hands -> Brain (Sensory Result) -->
+  <line x1="816" y1="504" x2="516" y2="504" stroke="#0F766E" stroke-width="3" stroke-dasharray="8,5" marker-end="url(#arrow-res)"/>
+  <rect x="536" y="520" width="256" height="58" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
+  <text x="664" y="543" font-size="13" font-weight="800" fill="#0F766E" text-anchor="middle">③ 手脚回传（执行结果）</text>
+  <text x="664" y="564" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#0F766E" text-anchor="middle">POST: user.custom_tool_result</text>
+
+  <!-- Outbound-only badge -->
+  <rect x="540" y="632" width="248" height="64" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="664" y="658" font-size="12.5" font-weight="700" fill="#1E3A8A" text-anchor="middle">仅需单向出站 HTTPS + SSE</text>
+  <text x="664" y="679" font-size="11.5" fill="#475569" text-anchor="middle">免公网 IP · 免端口映射 · 开箱即连</text>
+
+  <!-- ==================== RIGHT ZONE: LOCAL HANDS & FEET ==================== -->
+  <rect x="816" y="140" width="576" height="584" rx="16" fill="url(#local-zone-bg)" stroke="#6EE7B7" stroke-width="1.6"/>
+
+  <!-- Right Zone Header -->
+  <rect x="840" y="164" width="84" height="24" rx="6" fill="#0F766E"/>
+  <text x="882" y="180" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">本机手脚</text>
+  <text x="936" y="182" font-size="18" font-weight="800" fill="#0F172A">你的电脑 × DeepSeek Harness</text>
+  <text x="840" y="206" font-size="12.5" fill="#0F766E">② 原地动手跑腿 · 零文件同步延迟 · 100% 复用本机研发环境与安全审批</text>
+
+  <!-- Vivid Workstation + Articulated Hands & Running Feet Illustration -->
+  <g transform="translate(1104, 312)">
+    <!-- Soft emerald aura -->
+    <ellipse cx="0" cy="10" rx="228" ry="86" fill="#D1FAE5" fill-opacity="0.55"/>
+
+    <!-- LEFT MECHANICAL ARM & HAND ("左手：改代码") -->
+    <g>
+      <!-- Articulated arm segments -->
+      <path d="M -104,4 L -152,-12 L -184,-32" fill="none" stroke="#0F766E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="-152" cy="-12" r="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="2.5"/>
+      <!-- Stylized robotic gripper / hand holding a code card -->
+      <rect x="-238" y="-76" width="76" height="52" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="2"/>
+      <line x1="-224" y1="-58" x2="-192" y2="-58" stroke="#0F766E" stroke-width="2.5" stroke-linecap="round"/>
+      <line x1="-224" y1="-46" x2="-176" y2="-46" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"/>
+      <line x1="-224" y1="-34" x2="-200" y2="-34" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+      <text x="-200" y="-10" font-size="11.5" font-weight="700" fill="#0F766E" text-anchor="middle">左手读写代码</text>
+    </g>
+
+    <!-- RIGHT MECHANICAL ARM & HAND ("右手：跑终端/工具") -->
+    <g>
+      <path d="M 104,4 L 152,-12 L 184,-32" fill="none" stroke="#0F766E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="152" cy="-12" r="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="2.5"/>
+      <!-- Terminal / Wrench action card -->
+      <rect x="162" y="-76" width="80" height="52" rx="8" fill="#0F172A" stroke="#0F766E" stroke-width="2"/>
+      <text x="176" y="-51" font-family="Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#34D399">&gt;_ test</text>
+      <text x="176" y="-34" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#A7F3D0">PASS ✓</text>
+      <text x="202" y="-10" font-size="11.5" font-weight="700" fill="#0F766E" text-anchor="middle">右手执行命令</text>
+    </g>
+
+    <!-- RUNNING FEET / LEGS BENEATH LAPTOP ("双脚：跑内网 & 本地服务") -->
+    <g transform="translate(0, 52)">
+      <!-- Left leg + boot -->
+      <path d="M -36,0 L -52,24 L -70,24" fill="none" stroke="#0F766E" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Right leg + boot -->
+      <path d="M 36,0 L 54,20 L 74,24" fill="none" stroke="#0F766E" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Speed motion lines -->
+      <line x1="-96" y1="16" x2="-80" y2="16" stroke="#34D399" stroke-width="2" stroke-linecap="round"/>
+      <line x1="-104" y1="24" x2="-84" y2="24" stroke="#34D399" stroke-width="2" stroke-linecap="round"/>
+      <rect x="-82" y="32" width="164" height="24" rx="12" fill="#ECFDF5" stroke="#0F766E" stroke-width="1.4"/>
+      <text x="0" y="48" font-size="11.5" font-weight="700" fill="#0F766E" text-anchor="middle">双脚直通内网与 MCP</text>
+    </g>
+
+    <!-- CENTER DEVELOPER LAPTOP -->
+    <rect x="-104" y="-76" width="208" height="124" rx="10" fill="url(#screen-bg)" stroke="#334155" stroke-width="2.5"/>
+    <!-- Window traffic lights -->
+    <circle cx="-88" cy="-62" r="3.5" fill="#F87171"/>
+    <circle cx="-76" cy="-62" r="3.5" fill="#FBBF24"/>
+    <circle cx="-64" cy="-62" r="3.5" fill="#34D399"/>
+    <text x="12" y="-58" font-family="Menlo, Monaco, Consolas, monospace" font-size="10" fill="#94A3B8" text-anchor="middle">127.0.0.1 · Local cwd</text>
+
+    <!-- Code diff & approval pill inside laptop screen -->
+    <rect x="-90" y="-46" width="180" height="20" rx="4" fill="#064E3B"/>
+    <text x="-82" y="-32" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#6EE7B7">+ edit src/client.ts</text>
+    <text x="-82" y="-12" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#E2E8F0">$ npm test  # 165 passed</text>
+
+    <!-- Native User Approval Badge on screen -->
+    <rect x="-90" y="4" width="180" height="30" rx="6" fill="#FFFFFF"/>
+    <circle cx="-74" cy="19" r="5" fill="#0F766E"/>
+    <text x="-62" y="23" font-size="11" font-weight="700" fill="#0F172A">本机审批弹窗</text>
+    <rect x="26" y="10" width="54" height="18" rx="4" fill="#0F766E"/>
+    <text x="53" y="22.5" font-size="10" font-weight="700" fill="#FFFFFF" text-anchor="middle">允许 ✓</text>
+
+    <!-- Laptop Base -->
+    <path d="M -124,48 L 124,48 L 112,58 L -112,58 Z" fill="#CBD5E1" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 2x2 Local Action Cards -->
+  <!-- Card 1: Top-Left -->
+  <rect x="840" y="424" width="256" height="132" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <rect x="840" y="424" width="6" height="132" rx="3" fill="#0F766E"/>
+  <text x="860" y="452" font-size="14.5" font-weight="700" fill="#0F172A">左手：直接改本机未提交代码</text>
+  <text x="860" y="476" font-size="12" fill="#334155">直接读写当前工作区文件树与未推送</text>
+  <text x="860" y="496" font-size="12" fill="#334155">改动，零克隆等待，文件变更实时呈</text>
+  <text x="860" y="516" font-size="12" fill="#334155">现在本地 IDE 与 DSH Git 面板。</text>
+  <text x="860" y="540" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F766E">read · edit · write · ripgrep</text>
+
+  <!-- Card 2: Top-Right -->
+  <rect x="1112" y="424" width="256" height="132" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <rect x="1112" y="424" width="6" height="132" rx="3" fill="#0D9488"/>
+  <text x="1132" y="452" font-size="14.5" font-weight="700" fill="#0F172A">右手：原地跑终端、单测与构建</text>
+  <text x="1132" y="476" font-size="12" fill="#334155">100% 复用宿主机已装好的语言工具</text>
+  <text x="1132" y="496" font-size="12" fill="#334155">链、Docker 容器、SSH 密钥与后台</text>
+  <text x="1132" y="516" font-size="12" fill="#334155">任务守护面板，编测改秒级闭环。</text>
+  <text x="1132" y="540" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F766E">bash / pwsh · git · jobs</text>
+
+  <!-- Card 3: Bottom-Left -->
+  <rect x="840" y="570" width="256" height="130" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <rect x="840" y="570" width="6" height="130" rx="3" fill="#059669"/>
+  <text x="860" y="598" font-size="14.5" font-weight="700" fill="#0F172A">双脚：直通公司内网与本地 MCP</text>
+  <text x="860" y="622" font-size="12" fill="#334155">天然走本机 VPN 访问企业内网服务、</text>
+  <text x="860" y="642" font-size="12" fill="#334155">本地数据库、stdio 及内网 MCP，无</text>
+  <text x="860" y="662" font-size="12" fill="#334155">需打通云端入网隧道。</text>
+  <text x="860" y="684" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F766E">stdio / Intranet MCP · Skills</text>
+
+  <!-- Card 4: Bottom-Right -->
+  <rect x="1112" y="570" width="256" height="130" rx="10" fill="#FFFFFF" stroke="#A7F3D0"/>
+  <rect x="1112" y="570" width="6" height="130" rx="3" fill="#1E3A8A"/>
+  <text x="1132" y="598" font-size="14.5" font-weight="700" fill="#0F172A">方向盘：你握有最终审批控制权</text>
+  <text x="1132" y="622" font-size="12" fill="#334155">越界与敏感操作强制触发本机权限审</text>
+  <text x="1132" y="642" font-size="12" fill="#334155">批；完整支持 Plan 先审后改、/goal</text>
+  <text x="1132" y="662" font-size="12" fill="#334155">多轮自驱与一键紧急停止。</text>
+  <text x="1132" y="684" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E3A8A">Approval · Plan · /goal · Stop</text>
+</svg>
