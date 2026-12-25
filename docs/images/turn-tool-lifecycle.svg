@@ -1,78 +1,100 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 472" width="100%" height="100%" role="img" aria-labelledby="seq-title seq-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 472" width="100%" height="100%" role="img" aria-labelledby="seq-title seq-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
   <title id="seq-title">单轮会话与本地 Custom Tool 回环时序</title>
   <desc id="seq-desc">六步核心时序展示会话建连与指纹热更、先订阅 SSE 后投递输入、本机工具回环执行及回合收尾。</desc>
 
   <defs>
-    <linearGradient id="seq-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1E3A8A"/>
-      <stop offset="50%" stop-color="#4F46E5"/>
-      <stop offset="100%" stop-color="#0F766E"/>
-    </linearGradient>
-    <marker id="seq-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1D4ED8"/>
+    <marker id="seq-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#3B71CA" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="seq-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#C2410C"/>
+    <marker id="seq-arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#D98A4E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="seq-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0F766E"/>
+    <marker id="seq-arr-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#8E96A0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
+
+    <clipPath id="seq-clip-a1"><rect x="48" y="66" width="212" height="56" rx="8"/></clipPath>
+    <clipPath id="seq-clip-a2"><rect x="326" y="66" width="232" height="56" rx="8"/></clipPath>
+    <clipPath id="seq-clip-a4"><rect x="864" y="66" width="208" height="56" rx="8"/></clipPath>
   </defs>
 
-  <!-- Canvas -->
-  <rect width="1200" height="472" rx="16" fill="#FAF9F5"/>
-  <rect width="1200" height="6" fill="url(#seq-bar)"/>
+  <!-- Pure White Canvas -->
+  <rect width="1120" height="472" fill="#FFFFFF"/>
 
-  <!-- Header -->
-  <text x="44" y="48" font-size="24" font-weight="800" fill="#0F172A">单轮对话与本地工具回环时序（6 步核心链路）</text>
-  <text x="44" y="74" font-size="13.5" fill="#64748B">先订阅 SSE 再投递输入防丢包 · SHA-256 指纹步间按需热更 · 云端挂起等待本机审批执行</text>
+  <!-- Outer Dashed Frame -->
+  <rect x="20" y="20" width="1080" height="432" rx="14" fill="none" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5,5"/>
+  <text x="44" y="48" font-size="16" font-weight="600" fill="#1F2937">单轮对话与本地工具回环时序（6 步核心链路）</text>
+  <text x="1076" y="48" font-size="13.5" fill="#6B7280" text-anchor="end">先订阅 SSE 再投递输入防丢包 · SHA-256 指纹步间按需热更</text>
 
-  <!-- 4 Actor Headers -->
-  <rect x="54" y="98" width="204" height="52" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
-  <text x="156" y="129" font-size="14.5" font-weight="800" fill="#1E3A8A" text-anchor="middle">本地 UI / 会话账本</text>
+  <!-- ==================== 4 ACTOR HEADERS ==================== -->
+  <!-- Actor 1: Local UI / Session -->
+  <g clip-path="url(#seq-clip-a1)">
+    <rect x="48" y="66" width="212" height="56" rx="8" fill="#F2F7FD"/>
+    <rect x="48" y="66" width="212" height="3.5" fill="#3B71CA"/>
+  </g>
+  <text x="154" y="92" font-size="14.5" font-weight="600" fill="#1F2937" text-anchor="middle">本地 UI / 会话账本</text>
+  <text x="154" y="111" font-size="12" fill="#6B7280" text-anchor="middle">dsh-session JSONL</text>
 
-  <rect x="348" y="98" width="224" height="52" rx="10" fill="#F3F0FF" stroke="#C4B5FD" stroke-width="1.4"/>
-  <text x="460" y="129" font-size="14.5" font-weight="800" fill="#4338CA" text-anchor="middle">QoderCloudAgentLoop</text>
+  <!-- Actor 2: QoderCloudAgentLoop -->
+  <g clip-path="url(#seq-clip-a2)">
+    <rect x="326" y="66" width="232" height="56" rx="8" fill="#FDF6EE"/>
+    <rect x="326" y="66" width="232" height="3.5" fill="#D98A4E"/>
+  </g>
+  <text x="442" y="92" font-size="14.5" font-weight="600" fill="#1F2937" text-anchor="middle">QoderCloudAgentLoop</text>
+  <text x="442" y="111" font-size="12" fill="#6B7280" text-anchor="middle">内核驱动桥接层</text>
 
-  <rect x="662" y="98" width="204" height="52" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
-  <text x="764" y="129" font-size="14.5" font-weight="800" fill="#0F766E" text-anchor="middle">本机工具与安全审批</text>
+  <!-- Actor 3: Host Tools & Approval -->
+  <rect x="618" y="66" width="200" height="56" rx="8" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.3"/>
+  <text x="718" y="92" font-size="14.5" font-weight="600" fill="#1F2937" text-anchor="middle">宿主机工具与审批</text>
+  <text x="718" y="111" font-size="12" fill="#6B7280" text-anchor="middle">ctx.tools · 沙箱弹窗</text>
 
-  <rect x="942" y="98" width="204" height="52" rx="10" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.4"/>
-  <text x="1044" y="129" font-size="14.5" font-weight="800" fill="#9A3412" text-anchor="middle">Qoder Cloud Agents</text>
+  <!-- Actor 4: Qoder Cloud Agents -->
+  <g clip-path="url(#seq-clip-a4)">
+    <rect x="864" y="66" width="208" height="56" rx="8" fill="#FDF6EE"/>
+    <rect x="864" y="66" width="208" height="3.5" fill="#D98A4E"/>
+  </g>
+  <text x="968" y="92" font-size="14.5" font-weight="600" fill="#1F2937" text-anchor="middle">Qoder Cloud Agents</text>
+  <text x="968" y="111" font-size="12" fill="#6B7280" text-anchor="middle">api.qoder.com</text>
 
   <!-- Lifelines -->
-  <line x1="156" y1="150" x2="156" y2="438" stroke="#BFDBFE" stroke-width="2" stroke-dasharray="5,5"/>
-  <line x1="460" y1="150" x2="460" y2="438" stroke="#DDD6FE" stroke-width="2" stroke-dasharray="5,5"/>
-  <line x1="764" y1="150" x2="764" y2="438" stroke="#A7F3D0" stroke-width="2" stroke-dasharray="5,5"/>
-  <line x1="1044" y1="150" x2="1044" y2="438" stroke="#FED7AA" stroke-width="2" stroke-dasharray="5,5"/>
+  <line x1="154" y1="122" x2="154" y2="434" stroke="#D1D5DB" stroke-width="1.4" stroke-dasharray="4,4"/>
+  <line x1="442" y1="122" x2="442" y2="434" stroke="#D1D5DB" stroke-width="1.4" stroke-dasharray="4,4"/>
+  <line x1="718" y1="122" x2="718" y2="434" stroke="#D1D5DB" stroke-width="1.4" stroke-dasharray="4,4"/>
+  <line x1="968" y1="122" x2="968" y2="434" stroke="#D1D5DB" stroke-width="1.4" stroke-dasharray="4,4"/>
 
+  <!-- ==================== SEQUENCE STEPS ==================== -->
   <!-- Step 1 -->
-  <line x1="156" y1="186" x2="450" y2="186" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#seq-blue)"/>
-  <text x="304" y="178" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="middle">① 用户输入（采集最新工具集与 Plan 状态）</text>
+  <line x1="154" y1="164" x2="436" y2="164" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#seq-arr-blue)"/>
+  <text x="298" y="153" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">① 用户输入（采集工具集与 Plan 状态）</text>
 
-  <!-- Step 2 -->
-  <line x1="460" y1="224" x2="1034" y2="224" stroke="#C2410C" stroke-width="2.2" marker-end="url(#seq-orange)"/>
-  <text x="752" y="216" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">② 建连 / SHA-256 指纹热更 → 先开 SSE 流，再投递 user.message</text>
+  <!-- Step 2 (crosses lifeline 718 -> mask behind text) -->
+  <line x1="442" y1="208" x2="962" y2="208" stroke="#D98A4E" stroke-width="1.6" marker-end="url(#seq-arr-amber)"/>
+  <rect x="496" y="182" width="418" height="20" fill="#FFFFFF"/>
+  <text x="705" y="197" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">② 建连或 SHA-256 热更 → 先开 SSE 流，再投递 user.message</text>
 
-  <!-- Step 3 (Highlight Local Tool Loop Box) -->
-  <rect x="424" y="246" width="656" height="142" rx="12" fill="#F0FDF4" fill-opacity="0.75" stroke="#86EFAC"/>
+  <!-- Local Tool Loop Dashed Sub-Zone -->
+  <rect x="418" y="228" width="574" height="148" rx="10" fill="none" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="4,4"/>
 
-  <line x1="1044" y1="276" x2="470" y2="276" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#seq-orange)"/>
-  <text x="752" y="268" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">③ SSE 流式输出思考，遇到工具调用下发 custom_tool_use (local__*)</text>
+  <!-- Step 3 (crosses lifeline 718 -> mask behind text) -->
+  <line x1="968" y1="262" x2="448" y2="262" stroke="#D98A4E" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arr-amber)"/>
+  <rect x="492" y="236" width="426" height="20" fill="#FFFFFF"/>
+  <text x="705" y="251" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">③ SSE 流式输出思考，下发 custom_tool_use（local__*）并挂起</text>
 
   <!-- Step 4 -->
-  <line x1="460" y1="314" x2="754" y2="314" stroke="#0F766E" stroke-width="2.2" marker-end="url(#seq-teal)"/>
-  <text x="612" y="306" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">④ 解码还原工具名，本机审批并执行</text>
-  <line x1="764" y1="334" x2="470" y2="334" stroke="#0F766E" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#seq-teal)"/>
+  <line x1="442" y1="304" x2="712" y2="304" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#seq-arr-blue)"/>
+  <text x="580" y="293" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">④ 解码还原工具名 · 本机审批并执行</text>
+  <line x1="718" y1="322" x2="448" y2="322" stroke="#8E96A0" stroke-width="1.5" stroke-dasharray="4,4" marker-end="url(#seq-arr-gray)"/>
 
-  <!-- Step 5 -->
-  <line x1="460" y1="372" x2="1034" y2="372" stroke="#0F766E" stroke-width="2.2" marker-end="url(#seq-teal)"/>
-  <text x="752" y="363" font-size="12" font-weight="700" fill="#0F766E" text-anchor="middle">⑤ 回传 user.custom_tool_result 唤醒云端继续推理</text>
+  <!-- Step 5 (crosses lifeline 718 -> mask behind text) -->
+  <line x1="442" y1="360" x2="962" y2="360" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#seq-arr-blue)"/>
+  <rect x="520" y="335" width="370" height="20" fill="#FFFFFF"/>
+  <text x="705" y="349" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">⑤ 幂等回传 user.custom_tool_result 唤醒云端继续推理</text>
 
   <!-- Step 6 -->
-  <line x1="1044" y1="416" x2="470" y2="416" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#seq-orange)"/>
-  <text x="752" y="408" font-size="12" font-weight="700" fill="#9A3412" text-anchor="middle">⑥ 云端输出终态回复（end_turn）</text>
+  <line x1="968" y1="406" x2="448" y2="406" stroke="#D98A4E" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arr-amber)"/>
+  <rect x="564" y="381" width="282" height="20" fill="#FFFFFF"/>
+  <text x="705" y="395" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">⑥ 云端输出终态回复（end_turn）</text>
 
-  <line x1="460" y1="432" x2="166" y2="432" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#seq-blue)"/>
-  <text x="304" y="424" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="middle">落盘 JSONL / 触发 /goal 收尾</text>
+  <line x1="442" y1="422" x2="160" y2="422" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#seq-arr-blue)"/>
+  <text x="298" y="411" font-size="13" font-weight="500" fill="#1F2937" text-anchor="middle">落盘 JSONL · 触发 /goal 收尾</text>
 </svg>

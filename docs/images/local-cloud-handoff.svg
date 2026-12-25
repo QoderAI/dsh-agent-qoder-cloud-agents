@@ -1,106 +1,95 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 388" width="100%" height="100%" role="img" aria-labelledby="hnd-title hnd-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 376" width="100%" height="100%" role="img" aria-labelledby="hnd-title hnd-desc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
   <title id="hnd-title">端云无缝接力：合盖转云端继续，开盖三方合并拉回</title>
-  <desc id="hnd-desc">三阶段展示从本机脏工作区一键打包转入 Qoder 云端沙箱独立执行，到开盖后通过 SHA-256 三方合并安全回流本机的无缝接力链路。</desc>
+  <desc id="hnd-desc">三阶段展示从本机脏工作区一键快照上云、合盖期间云端沙箱独立执行，到开盖后通过 SHA-256 三方合并安全回流本机的完整链路。</desc>
 
   <defs>
-    <linearGradient id="hnd-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0F766E"/>
-      <stop offset="50%" stop-color="#C2410C"/>
-      <stop offset="100%" stop-color="#0F766E"/>
-    </linearGradient>
-    <marker id="hnd-arr-cloud" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#C2410C"/>
+    <marker id="hnd-arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#D98A4E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="hnd-arr-local" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0F766E"/>
+    <marker id="hnd-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 2 1.5 L 8 5 L 2 8.5" fill="none" stroke="#3B71CA" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
+
+    <g id="hnd-icon-tree">
+      <rect x="-8" y="-14" width="16" height="7" rx="1.5" stroke-width="1.5" fill="none"/>
+      <line x1="0" y1="-7" x2="0" y2="-1" stroke-width="1.5"/>
+      <line x1="-12" y1="-1" x2="12" y2="-1" stroke-width="1.5"/>
+      <line x1="-12" y1="-1" x2="-12" y2="4" stroke-width="1.5"/>
+      <line x1="0" y1="-1" x2="0" y2="4" stroke-width="1.5"/>
+      <line x1="12" y1="-1" x2="12" y2="4" stroke-width="1.5"/>
+      <rect x="-16" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+      <rect x="-4" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+      <rect x="8" y="4" width="8" height="7" rx="1.2" stroke-width="1.5" fill="none"/>
+    </g>
+
+    <g id="hnd-icon-server" stroke-width="1.4" fill="none" stroke-linejoin="round">
+      <polygon points="-18,-6 -10,-14 18,-14 10,-6"/>
+      <rect x="-18" y="-6" width="28" height="10"/>
+      <polyline points="10,-6 18,-14 18,-4 10,4"/>
+      <line x1="-13" y1="-1" x2="-4" y2="-1"/>
+      <rect x="-18" y="4" width="28" height="10"/>
+      <polyline points="10,4 18,-4 18,6 10,14"/>
+      <line x1="-13" y1="9" x2="-4" y2="9"/>
+    </g>
+
+    <clipPath id="hnd-clip-2"><rect x="412" y="114" width="296" height="218" rx="10"/></clipPath>
   </defs>
 
-  <!-- Canvas -->
-  <rect width="1200" height="388" rx="16" fill="#FAF9F5"/>
-  <rect width="1200" height="6" fill="url(#hnd-bar)"/>
+  <!-- Pure White Canvas -->
+  <rect width="1120" height="376" fill="#FFFFFF"/>
 
-  <!-- Header -->
-  <text x="44" y="48" font-size="24" font-weight="800" fill="#0F172A">端 ⇄ 云无缝接力：合盖转云端继续，开盖安全拉回本地</text>
-  <text x="44" y="74" font-size="13.5" fill="#64748B">同一条对话连续不断 — 免配 Git Token 携带未提交脏改动上云，归来按 SHA-256 基线增量回流且不覆盖并发修改</text>
+  <!-- Outer Dashed Session Zone -->
+  <rect x="20" y="20" width="1080" height="336" rx="14" fill="none" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5,5"/>
+  <text x="44" y="48" font-size="16" font-weight="600" fill="#1F2937">端 ⇄ 云无缝接力（同一条本地对话连续不断）</text>
+  <text x="1076" y="48" font-size="13.5" fill="#6B7280" text-anchor="end">免配 QODER_GIT_TOKEN · 携带未提交脏改动 · Credits 跨端累计</text>
 
-  <!-- ==================== CONNECTORS (drawn before cards) ==================== -->
+  <!-- Continuous Local Session Strip -->
+  <rect x="44" y="64" width="1032" height="30" rx="4" fill="#F3F4F6"/>
+  <text x="560" y="84" font-size="13.5" font-weight="500" fill="#374151" text-anchor="middle">dsh-session 本地 JSONL 单一连续会话 · HandoffTracker 状态投影 · 分叉会话独立隔离</text>
+
+  <!-- ==================== STAGE 1: LOCAL -> CLOUD ==================== -->
+  <rect x="44" y="114" width="296" height="218" rx="10" fill="#F2F7FD" stroke="#3B71CA" stroke-width="1.5"/>
+  <use href="#hnd-icon-server" x="192" y="148" stroke="#3B71CA"/>
+  <text x="192" y="184" font-size="16" font-weight="600" fill="#1F2937" text-anchor="middle">① 合盖前 · 本机一键上云</text>
+  <text x="192" y="207" font-size="13.5" font-weight="500" fill="#3B71CA" text-anchor="middle">点击「转云端继续」或 /handoff cloud</text>
+
+  <line x1="72" y1="226" x2="312" y2="226" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192" y="252" font-size="13" fill="#4B5563" text-anchor="middle">打包本机工作区（含未提交脏改动）</text>
+  <text x="192" y="276" font-size="13" fill="#6B7280" text-anchor="middle">剔除 .git · .env* · 大型归档与音视频</text>
+  <text x="192" y="308" font-size="12.5" fill="#6B7280" text-anchor="middle">self_hosted → cloud 会话接棒</text>
+
   <!-- Connector 1 -> 2 -->
-  <line x1="360" y1="226" x2="436" y2="226" stroke="#C2410C" stroke-width="2.5" marker-end="url(#hnd-arr-cloud)"/>
-  <rect x="366" y="184" width="72" height="26" rx="6" fill="#FFF7ED" stroke="#FDBA74"/>
-  <text x="402" y="201" font-size="11.5" font-weight="700" fill="#9A3412" text-anchor="middle">快照上云</text>
-  <text x="402" y="248" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#9A3412" text-anchor="middle">Files API</text>
+  <line x1="340" y1="223" x2="406" y2="223" stroke="#D98A4E" stroke-width="1.6" marker-end="url(#hnd-arr-amber)"/>
+  <text x="374" y="209" font-size="13.5" font-weight="500" fill="#1F2937" text-anchor="middle">快照上云</text>
+  <text x="374" y="244" font-size="12.5" fill="#6B7280" text-anchor="middle">Files API</text>
+
+  <!-- ==================== STAGE 2: CLOUD SANDBOX ==================== -->
+  <g clip-path="url(#hnd-clip-2)">
+    <rect x="412" y="114" width="296" height="218" rx="10" fill="#FDF6EE"/>
+    <rect x="412" y="114" width="296" height="3.5" fill="#D98A4E"/>
+  </g>
+  <use href="#hnd-icon-tree" x="560" y="150" stroke="#D98A4E"/>
+  <text x="560" y="184" font-size="16" font-weight="600" fill="#1F2937" text-anchor="middle">② 合盖休眠 · 云沙箱续跑</text>
+  <text x="560" y="207" font-size="13.5" font-weight="500" fill="#B46228" text-anchor="middle">云端托管中 · 本机可断网休眠</text>
+
+  <line x1="440" y1="226" x2="680" y2="226" stroke="#EAD4BC" stroke-width="1"/>
+  <text x="560" y="252" font-size="13" fill="#4B5563" text-anchor="middle">云端 Linux 容器启用内置工具集自闭环</text>
+  <text x="560" y="276" font-size="13" fill="#6B7280" text-anchor="middle">开盖点「同步进度」追平离线消息轨迹</text>
+  <text x="560" y="308" font-size="12.5" fill="#6B7280" text-anchor="middle">独立改码跑单测 · 远端可续聊</text>
 
   <!-- Connector 2 -> 3 -->
-  <line x1="756" y1="226" x2="832" y2="226" stroke="#0F766E" stroke-width="2.5" marker-end="url(#hnd-arr-local)"/>
-  <rect x="762" y="184" width="72" height="26" rx="6" fill="#ECFDF5" stroke="#6EE7B7"/>
-  <text x="798" y="201" font-size="11.5" font-weight="700" fill="#0F766E" text-anchor="middle">增量回流</text>
-  <text x="798" y="248" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#0F766E" text-anchor="middle">SHA-256</text>
+  <line x1="708" y1="223" x2="774" y2="223" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#hnd-arr-blue)"/>
+  <text x="742" y="209" font-size="13.5" font-weight="500" fill="#1F2937" text-anchor="middle">增量回流</text>
+  <text x="742" y="244" font-size="12.5" fill="#6B7280" text-anchor="middle">SHA-256</text>
 
-  <!-- ==================== STAGE 1: LOCAL -> CLOUD (x=44, w=316) ==================== -->
-  <rect x="44" y="104" width="316" height="248" rx="16" fill="#F3FBF8" stroke="#6EE7B7" stroke-width="1.5"/>
-  <rect x="64" y="124" width="88" height="26" rx="6" fill="#0F766E"/>
-  <text x="108" y="141" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">① 合盖离开</text>
-  <text x="162" y="142" font-size="16" font-weight="800" fill="#0F172A">本机一键转云端</text>
+  <!-- ==================== STAGE 3: CLOUD -> LOCAL ==================== -->
+  <rect x="780" y="114" width="296" height="218" rx="10" fill="#F2F7FD" stroke="#3B71CA" stroke-width="1.5"/>
+  <use href="#hnd-icon-server" x="928" y="148" stroke="#3B71CA"/>
+  <text x="928" y="184" font-size="16" font-weight="600" fill="#1F2937" text-anchor="middle">③ 开盖归来 · 三方合并</text>
+  <text x="928" y="207" font-size="13.5" font-weight="500" fill="#3B71CA" text-anchor="middle">点击「拉回本地」或 /handoff local</text>
 
-  <rect x="64" y="166" width="276" height="40" rx="20" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
-  <path d="M 96,191 H 109 A 4.2,4.2 0 0 0 109.5,182.7 A 6,6 0 0 0 98,181 A 4.8,4.8 0 0 0 96,191 Z" fill="#FED7AA" stroke="#C2410C" stroke-width="1.6" stroke-linejoin="round"/>
-  <text x="210" y="191" font-size="13" font-weight="700" fill="#9A3412" text-anchor="middle">转云端继续  ·  /handoff cloud</text>
-
-  <g font-size="12.5" font-weight="600" fill="#0F172A">
-    <rect x="64" y="220" width="276" height="38" rx="9" fill="#FFFFFF" stroke="#A7F3D0"/>
-    <circle cx="82" cy="239" r="4" fill="#0F766E"/>
-    <text x="96" y="244">携带未提交脏改动（免 Git Token）</text>
-
-    <rect x="64" y="268" width="276" height="38" rx="9" fill="#FFFFFF" stroke="#A7F3D0"/>
-    <circle cx="82" cy="287" r="4" fill="#0F766E"/>
-    <text x="96" y="292">自动剔除 .git / .env* / 大型媒体</text>
-  </g>
-
-  <text x="64" y="332" font-size="11.5" font-weight="600" fill="#0F766E">self_hosted → cloud 会话平滑接棒</text>
-
-  <!-- ==================== STAGE 2: CLOUD SANDBOX (x=444, w=312, Focal) ==================== -->
-  <rect x="444" y="104" width="312" height="248" rx="16" fill="#FFFBF5" stroke="#EA580C" stroke-width="1.8"/>
-  <rect x="464" y="124" width="88" height="26" rx="6" fill="#C2410C"/>
-  <text x="508" y="141" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">② 合盖休眠</text>
-  <text x="562" y="142" font-size="16" font-weight="800" fill="#0F172A">Qoder 云端沙箱</text>
-
-  <rect x="464" y="166" width="272" height="40" rx="20" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5"/>
-  <path d="M 494,191 H 507 A 4.2,4.2 0 0 0 507.5,182.7 A 6,6 0 0 0 496,181 A 4.8,4.8 0 0 0 494,191 Z" fill="#FED7AA" stroke="#C2410C" stroke-width="1.6" stroke-linejoin="round"/>
-  <text x="608" y="191" font-size="13" font-weight="700" fill="#9A3412" text-anchor="middle">云端托管中  ·  本机可断网休眠</text>
-
-  <g font-size="12.5" font-weight="600" fill="#0F172A">
-    <rect x="464" y="220" width="272" height="38" rx="9" fill="#FFFFFF" stroke="#FED7AA"/>
-    <circle cx="482" cy="239" r="4" fill="#EA580C"/>
-    <text x="496" y="244">云端 Linux 沙箱独立改码跑单测</text>
-
-    <rect x="464" y="268" width="272" height="38" rx="9" fill="#FFFFFF" stroke="#FED7AA"/>
-    <circle cx="482" cy="287" r="4" fill="#EA580C"/>
-    <text x="496" y="292">开盖点「同步进度」追平离线记录</text>
-  </g>
-
-  <text x="464" y="332" font-size="11.5" font-weight="600" fill="#9A3412">内置工具集自闭环  ·  支持手机/远端续聊</text>
-
-  <!-- ==================== STAGE 3: CLOUD -> LOCAL (x=840, w=316) ==================== -->
-  <rect x="840" y="104" width="316" height="248" rx="16" fill="#F3FBF8" stroke="#6EE7B7" stroke-width="1.5"/>
-  <rect x="860" y="124" width="88" height="26" rx="6" fill="#0F766E"/>
-  <text x="904" y="141" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">③ 开盖归来</text>
-  <text x="958" y="142" font-size="16" font-weight="800" fill="#0F172A">三方合并回本机</text>
-
-  <rect x="860" y="166" width="276" height="40" rx="20" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
-  <rect x="892" y="179" width="16" height="10" rx="1.8" fill="#A7F3D0" stroke="#0F766E" stroke-width="1.6"/>
-  <line x1="889" y1="191" x2="911" y2="191" stroke="#0F766E" stroke-width="1.8" stroke-linecap="round"/>
-  <text x="1008" y="191" font-size="13" font-weight="700" fill="#0F766E" text-anchor="middle">拉回本地  ·  /handoff local</text>
-
-  <g font-size="12.5" font-weight="600" fill="#0F172A">
-    <rect x="860" y="220" width="276" height="38" rx="9" fill="#FFFFFF" stroke="#A7F3D0"/>
-    <circle cx="878" cy="239" r="4" fill="#0F766E"/>
-    <text x="892" y="244">新增 / 修改 / 删除精确合并落盘</text>
-
-    <rect x="860" y="268" width="276" height="38" rx="9" fill="#FFFFFF" stroke="#A7F3D0"/>
-    <circle cx="878" cy="287" r="4" fill="#0F766E"/>
-    <text x="892" y="292">双端冲突另存 *.qoder-cloud 零覆盖</text>
-  </g>
-
-  <text x="860" y="332" font-size="11.5" font-weight="600" fill="#0F766E">Credits 跨端累计  ·  恢复 0 ms 本机执行</text>
+  <line x1="808" y1="226" x2="1048" y2="226" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="928" y="252" font-size="13" fill="#4B5563" text-anchor="middle">DeliverArtifacts 精确合并增删改</text>
+  <text x="928" y="276" font-size="13" fill="#6B7280" text-anchor="middle">双端并发冲突另存 *.qoder-cloud 零覆盖</text>
+  <text x="928" y="308" font-size="12.5" fill="#6B7280" text-anchor="middle">归档云沙箱 · 恢复本机 0 ms 直跑</text>
 </svg>
