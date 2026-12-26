@@ -1282,9 +1282,9 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     const emptyBtn = findByProp(modalTree, 'data-cloud-workspace-open', 'ws-empty')!
     const unmountedBtn = findByProp(modalTree, 'data-cloud-workspace-open', 'ws-unmounted')!
 
-    expect(historyBtn.text).toBe('进入最近对话')
-    expect(historyNewBtn.text).toBe('+ 新对话')
-    expect(emptyBtn.text).toBe('去发起对话')
+    expect(historyBtn.text).toBe('进入最近会话')
+    expect(historyNewBtn.text).toBe('+ 新会话')
+    expect(emptyBtn.text).toBe('+ 新会话')
     expect(unmountedBtn.text).toBe('拉取并挂载')
 
     // Clicking `进入最近对话` opens `sess_latest` directly via `openSession`!
