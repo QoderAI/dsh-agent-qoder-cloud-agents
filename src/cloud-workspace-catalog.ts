@@ -228,10 +228,18 @@ export class CloudWorkspaceCatalogManager {
     const registry = this.deps.getWorkspaceRegistry()
     const map = new Map<string, { readonly workspaceId: string; readonly path: string; readonly title: string }>()
     if (!registry) return map
+    const localBindings = this.deps.stateStore.loadBindingsSync()
     for (const ws of registry.list()) {
-      const identity = deriveCloudWorkspaceIdentity(ws.path, { stateDir: this.deps.stateStore.stateDir })
-      if (!map.has(identity.workspaceKey)) {
-        map.set(identity.workspaceKey, {
+      let canonicalPath: string
+      try {
+        canonicalPath = realpathSync(ws.path)
+      } catch {
+        canonicalPath = resolve(ws.path)
+      }
+      const binding = localBindings[canonicalPath] ?? localBindings[ws.path]
+      if (!binding) continue
+      if (!map.has(binding.workspaceKey)) {
+        map.set(binding.workspaceKey, {
           workspaceId: String(ws.id),
           path: ws.path,
           title: ws.title,

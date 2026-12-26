@@ -118,12 +118,37 @@ interface ClientRemoteCarrier {
 }
 
 interface UiWorkspaceServiceLike {
+  openSession?(sessionId: string): void
   openWorkspace(
     workspaceId: string,
     beforeOpen?: (sessionId: string) => void,
     options?: { readonly agentPreset?: string },
   ): Promise<void>
 }
+
+interface WorkspaceListItemSnapshot {
+  readonly workspaceId: string
+  readonly path?: string
+  readonly sessionIds?: readonly string[]
+}
+
+interface WorkspacesListStoreLike {
+  getSnapshot?(): {
+    readonly items?: readonly WorkspaceListItemSnapshot[]
+    readonly archivedSessionIds?: readonly string[]
+  }
+  subscribe?(cb: () => void): () => void
+}
+
+interface SessionRowSnapshot {
+  readonly id?: string
+  readonly cwd?: string
+  readonly blank?: boolean
+  readonly updatedAt?: number
+  readonly retainedBy?: { readonly mainView?: number }
+}
+
+type OpenExistingWorkspaceMode = 'auto' | 'new-session'
 
 interface ReactRuntime {
   createElement(tag: unknown, props: Record<string, unknown> | null, ...children: unknown[]): unknown
@@ -168,6 +193,8 @@ function factory(require: BrowserRequire) {
   let getCloudWorkspacesApi: (() => MountedCloudWorkspacesApi | undefined) = () => undefined
   let getAgentPresetsApi: (() => ClientAgentPresetsApi | undefined) = () => undefined
   let getUiWorkspace: (() => UiWorkspaceServiceLike | undefined) = () => undefined
+  let getWorkspacesListStore: (() => WorkspacesListStoreLike | undefined) = () => undefined
+  let getSessionsByIdSnapshot: (() => Record<string, SessionRowSnapshot> | undefined) = () => undefined
   let getMainViewSessionInfo: (
     () => { readonly id: string; readonly cwd?: string; readonly blank?: boolean } | undefined
   ) = () => undefined
@@ -537,6 +564,70 @@ function factory(require: BrowserRequire) {
     )
   }
 
+  function getWorkspaceSessionSummary(
+    workspaceId: string | null | undefined,
+    localPath?: string | null,
+  ): { readonly sessionCount: number; readonly latestSessionId: string | undefined } {
+    const wsSnap = getWorkspacesListStore()?.getSnapshot?.()
+    const sessionsById = getSessionsByIdSnapshot()
+    if (!wsSnap?.items || !sessionsById) {
+      return { sessionCount: 0, latestSessionId: undefined }
+    }
+    const wsItem = wsSnap.items.find(
+      item =>
+        (workspaceId && item.workspaceId === workspaceId) ||
+        (Boolean(localPath) && Boolean(item.path) && item.path === localPath),
+    )
+    if (!wsItem?.sessionIds?.length) {
+      return { sessionCount: 0, latestSessionId: undefined }
+    }
+    const archived = new Set(wsSnap.archivedSessionIds ?? [])
+    let sessionCount = 0
+    let latestSessionId: string | undefined
+    let latestUpdatedAt = Number.NEGATIVE_INFINITY
+    for (const sid of wsItem.sessionIds) {
+      if (archived.has(sid)) continue
+      const row = sessionsById[sid]
+      if (!row || row.blank === true) continue
+      sessionCount++
+      const ts = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : 0
+      if (latestSessionId === undefined || ts > latestUpdatedAt) {
+        latestSessionId = sid
+        latestUpdatedAt = ts
+      }
+    }
+    return { sessionCount, latestSessionId }
+  }
+
+  async function waitForWorkspaceInClientStore(workspaceId: string, timeoutMs = 1500): Promise<void> {
+    const store = getWorkspacesListStore()
+    const snap = store?.getSnapshot?.()
+    if (!store || !Array.isArray(snap?.items)) return
+    if (snap.items.some(item => item.workspaceId === workspaceId)) return
+    if (typeof store.subscribe !== 'function') return
+    await new Promise<void>(resolveWait => {
+      let settled = false
+      let unsub: (() => void) | undefined
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        unsub?.()
+        resolveWait()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      unsub = store.subscribe!(() => {
+        const latest = store.getSnapshot?.()
+        if (latest?.items?.some(item => item.workspaceId === workspaceId)) {
+          finish()
+        }
+      })
+      if (store.getSnapshot?.()?.items?.some(item => item.workspaceId === workspaceId)) {
+        finish()
+      }
+    })
+  }
+
   function renderCloudWorkspaceModal(params: {
     open: boolean
     onClose: () => void
@@ -547,7 +638,7 @@ function factory(require: BrowserRequire) {
     newName: string
     setNewName: (val: string) => void
     onRefresh: () => void
-    onOpenExisting: (entry: CloudWorkspaceCatalogEntry) => void
+    onOpenExisting: (entry: CloudWorkspaceCatalogEntry, mode: OpenExistingWorkspaceMode) => void
     onCreateNew: () => void
   }): unknown {
     if (!params.open) return null
@@ -575,12 +666,17 @@ function factory(require: BrowserRequire) {
           ]
         : items.map(entry => {
             const isActing = params.actingKey === entry.workspaceKey
+            const wsStats = entry.mounted
+              ? getWorkspaceSessionSummary(entry.workspaceId, entry.localPath)
+              : { sessionCount: 0, latestSessionId: undefined }
+            const hasExistingSession = Boolean(entry.mounted && wsStats.latestSessionId)
             const badgeStyle: Record<string, unknown> = entry.mounted
               ? {
                   padding: '2px 8px',
                   borderRadius: 999,
                   fontSize: 11,
                   fontWeight: 600,
+                  whiteSpace: 'nowrap',
                   background: 'rgba(13, 148, 136, 0.14)',
                   color: '#0F766E',
                 }
@@ -589,12 +685,24 @@ function factory(require: BrowserRequire) {
                   borderRadius: 999,
                   fontSize: 11,
                   fontWeight: 600,
+                  whiteSpace: 'nowrap',
                   background: 'rgba(2, 132, 199, 0.14)',
                   color: '#0369A1',
                 }
             const subtitleParts = [entry.storagePrefix]
+            if (entry.mounted && wsStats.sessionCount > 0) subtitleParts.push(`${wsStats.sessionCount} 会话`)
             if (entry.trackedFileCount != null) subtitleParts.push(`${entry.trackedFileCount} 文件`)
             if (entry.localPath) subtitleParts.push(entry.localPath)
+
+            const primaryLabel = isActing
+              ? entry.mounted
+                ? '同步进入中…'
+                : '同步挂载中…'
+              : !entry.mounted
+                ? '拉取并挂载'
+                : hasExistingSession
+                  ? '进入最近对话'
+                  : '去发起对话'
 
             return h(
               'div',
@@ -652,29 +760,75 @@ function factory(require: BrowserRequire) {
                 ),
               ),
               h(
-                'button',
+                'div',
                 {
-                  type: 'button',
-                  'data-cloud-workspace-open': entry.workspaceKey,
-                  disabled: busy,
-                  onClick: () => params.onOpenExisting(entry),
                   style: {
-                    flex: 'none',
-                    height: 30,
-                    padding: '0 12px',
-                    borderRadius: 8,
-                    border: entry.mounted
-                      ? '1px solid rgba(13, 148, 136, 0.4)'
-                      : '1px solid rgba(2, 132, 199, 0.45)',
-                    background: entry.mounted ? 'rgba(13, 148, 136, 0.1)' : '#0284C7',
-                    color: entry.mounted ? '#0F766E' : '#FFFFFF',
-                    fontWeight: 600,
-                    fontSize: 12.5,
-                    cursor: busy ? 'not-allowed' : 'pointer',
-                    opacity: busy && !isActing ? 0.55 : 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexShrink: 0,
                   },
                 },
-                isActing ? '同步挂载中…' : entry.mounted ? '打开云会话' : '拉取并挂载',
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    'data-cloud-workspace-open': entry.workspaceKey,
+                    disabled: busy,
+                    onClick: () =>
+                      params.onOpenExisting(entry, hasExistingSession ? 'auto' : 'new-session'),
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                      height: 30,
+                      padding: '0 12px',
+                      borderRadius: 8,
+                      border: entry.mounted
+                        ? '1px solid rgba(13, 148, 136, 0.4)'
+                        : '1px solid rgba(2, 132, 199, 0.45)',
+                      background: entry.mounted ? 'rgba(13, 148, 136, 0.1)' : '#0284C7',
+                      color: entry.mounted ? '#0F766E' : '#FFFFFF',
+                      fontWeight: 600,
+                      fontSize: 12.5,
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      opacity: busy && !isActing ? 0.55 : 1,
+                    },
+                  },
+                  primaryLabel,
+                ),
+                hasExistingSession
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        'data-cloud-workspace-new-session': entry.workspaceKey,
+                        disabled: busy,
+                        title: `在云工作区「${entry.displayTitle}」下新开一条独立对话（共享云端文件）`,
+                        onClick: () => params.onOpenExisting(entry, 'new-session'),
+                        style: {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                          height: 30,
+                          padding: '0 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--dsw-alias-border-primary, rgba(148,163,184,0.36))',
+                          background: 'var(--dsw-alias-bg-primary, #ffffff)',
+                          color: 'var(--dsw-alias-label-secondary, #475569)',
+                          fontWeight: 600,
+                          fontSize: 12,
+                          cursor: busy ? 'not-allowed' : 'pointer',
+                          opacity: busy && !isActing ? 0.55 : 1,
+                        },
+                      },
+                      '+ 新对话',
+                    )
+                  : null,
               ),
             )
           })
@@ -731,7 +885,7 @@ function factory(require: BrowserRequire) {
           },
           h(
             'div',
-            null,
+            { style: { flex: 1, minWidth: 0 } },
             h(
               'div',
               { style: { fontSize: 15.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 } },
@@ -754,7 +908,7 @@ function factory(require: BrowserRequire) {
           ),
           h(
             'div',
-            { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            { style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 } },
             h(
               'button',
               {
@@ -764,13 +918,20 @@ function factory(require: BrowserRequire) {
                 onClick: params.onRefresh,
                 title: '刷新云端工作区列表',
                 style: {
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 4,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
                   height: 28,
-                  padding: '0 9px',
+                  padding: '0 10px',
                   borderRadius: 7,
                   border: '1px solid var(--dsw-alias-border-primary, rgba(148,163,184,0.3))',
                   background: 'transparent',
                   color: 'var(--dsw-alias-label-secondary, #475569)',
                   fontSize: 12,
+                  lineHeight: '16px',
                   cursor: busy ? 'not-allowed' : 'pointer',
                 },
               },
@@ -785,6 +946,10 @@ function factory(require: BrowserRequire) {
                 onClick: params.onClose,
                 'aria-label': '关闭',
                 style: {
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
                   width: 28,
                   height: 28,
                   borderRadius: 7,
@@ -849,7 +1014,11 @@ function factory(require: BrowserRequire) {
                 disabled: busy || !params.newName.trim(),
                 onClick: params.onCreateNew,
                 style: {
-                  flex: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
                   height: 34,
                   padding: '0 14px',
                   borderRadius: 8,
@@ -959,7 +1128,10 @@ function factory(require: BrowserRequire) {
       void loadList()
     }
 
-    const navigateToOpenedWorkspace = async (opened: OpenCloudWorkspaceResult) => {
+    const navigateToOpenedWorkspace = async (
+      opened: OpenCloudWorkspaceResult,
+      mode: OpenExistingWorkspaceMode = 'auto',
+    ) => {
       recordBoundWorkspaces(
         opened.workspaceId ? [opened.workspaceId] : [],
         [opened.localPath],
@@ -967,15 +1139,27 @@ function factory(require: BrowserRequire) {
       void refreshBoundWorkspaces()
       const uiWs = getUiWorkspace()
       if (uiWs && opened.workspaceId) {
-        await uiWs.openWorkspace(opened.workspaceId, undefined, {
-          agentPreset: CLOUD_WORKSPACE_PRESET_ID,
-        })
+        await waitForWorkspaceInClientStore(opened.workspaceId)
+        const wsStats =
+          mode === 'auto'
+            ? getWorkspaceSessionSummary(opened.workspaceId, opened.localPath)
+            : { sessionCount: 0, latestSessionId: undefined }
+        if (mode === 'auto' && wsStats.latestSessionId && typeof uiWs.openSession === 'function') {
+          uiWs.openSession(wsStats.latestSessionId)
+        } else {
+          await uiWs.openWorkspace(opened.workspaceId, undefined, {
+            agentPreset: CLOUD_WORKSPACE_PRESET_ID,
+          })
+        }
       }
       setOpen(false)
       setNewName('')
     }
 
-    const handleOpenExisting = async (entry: CloudWorkspaceCatalogEntry) => {
+    const handleOpenExisting = async (
+      entry: CloudWorkspaceCatalogEntry,
+      mode: OpenExistingWorkspaceMode = 'auto',
+    ) => {
       const api = getCloudWorkspacesApi()
       if (!api) return
       setActingKey(entry.workspaceKey)
@@ -988,7 +1172,7 @@ function factory(require: BrowserRequire) {
             createIfMissing: false,
           }),
         )
-        await navigateToOpenedWorkspace(opened)
+        await navigateToOpenedWorkspace(opened, mode)
       } catch (err: unknown) {
         setErrorText(err instanceof Error ? err.message : String(err))
       } finally {
@@ -1013,7 +1197,7 @@ function factory(require: BrowserRequire) {
             createIfMissing: true,
           }),
         )
-        await navigateToOpenedWorkspace(opened)
+        await navigateToOpenedWorkspace(opened, 'new-session')
       } catch (err: unknown) {
         setErrorText(err instanceof Error ? err.message : String(err))
       } finally {
@@ -1037,8 +1221,8 @@ function factory(require: BrowserRequire) {
         onRefresh: () => {
           void loadList()
         },
-        onOpenExisting: entry => {
-          void handleOpenExisting(entry)
+        onOpenExisting: (entry, mode) => {
+          void handleOpenExisting(entry, mode)
         },
         onCreateNew: () => {
           void handleCreateNew()
@@ -1170,22 +1354,19 @@ function factory(require: BrowserRequire) {
       let injectedCloudWorkspacesApi: MountedCloudWorkspacesApi | undefined
       let injectedAgentPresetsApi: ClientAgentPresetsApi | undefined
       let injectedUiWorkspace: UiWorkspaceServiceLike | undefined
+      let injectedWorkspacesList: WorkspacesListStoreLike | undefined
+
+      getSessionsByIdSnapshot = () =>
+        (
+          ctx.sessions?.list as
+            | { getSnapshot?: () => { byId?: Record<string, SessionRowSnapshot> } }
+            | undefined
+        )?.getSnapshot?.()?.byId
 
       getMainViewSessionInfo = () => {
-        const snapshot = (
-          ctx.sessions?.list as
-            | {
-                getSnapshot?: () => {
-                  byId?: Record<
-                    string,
-                    { id?: string; cwd?: string; blank?: boolean; retainedBy?: { mainView?: number } }
-                  >
-                }
-              }
-            | undefined
-        )?.getSnapshot?.()
-        if (!snapshot?.byId) return undefined
-        for (const [key, row] of Object.entries(snapshot.byId)) {
+        const byId = getSessionsByIdSnapshot()
+        if (!byId) return undefined
+        for (const [key, row] of Object.entries(byId)) {
           if ((row.retainedBy?.mainView ?? 0) > 0) {
             return {
               id: row.id ?? key,
@@ -1196,6 +1377,13 @@ function factory(require: BrowserRequire) {
         }
         return undefined
       }
+
+      getWorkspacesListStore = () =>
+        injectedWorkspacesList ??
+        ((ctx.get
+          ? (ctx.get('workspaces') as { list?: WorkspacesListStoreLike } | undefined)?.list
+          : undefined) ??
+          (ctx as { workspaces?: { list?: WorkspacesListStoreLike } }).workspaces?.list)
 
       getCloudWorkspacesApi = () => {
         if (injectedCloudWorkspacesApi) return injectedCloudWorkspacesApi
@@ -1230,12 +1418,23 @@ function factory(require: BrowserRequire) {
       if (typeof ctx.inject === 'function') {
         ctx.inject(['workspaces'], wsStoreCtx => {
           const workspacesSvc = wsStoreCtx.workspaces as
-            | { list?: { subscribe?: (cb: () => void) => () => void } }
+            | { list?: WorkspacesListStoreLike }
             | undefined
+          injectedWorkspacesList = workspacesSvc?.list
           const subscribe = workspacesSvc?.list?.subscribe
-          if (typeof subscribe !== 'function') return
           const wsListEffect = (wsStoreCtx as { effect?: typeof ctx.effect }).effect ?? ctx.effect
-          wsListEffect(() => subscribe.call(workspacesSvc!.list, () => { void refreshBoundWorkspaces() }), 'qoderCloudWorkspaces: watch workspaces list')
+          wsListEffect(() => {
+            const unsub =
+              typeof subscribe === 'function'
+                ? subscribe.call(workspacesSvc!.list, () => {
+                    void refreshBoundWorkspaces()
+                  })
+                : undefined
+            return () => {
+              unsub?.()
+              injectedWorkspacesList = undefined
+            }
+          }, 'qoderCloudWorkspaces: watch workspaces list')
         })
 
         ctx.inject(['uiWorkspace'], wsCtx => {
