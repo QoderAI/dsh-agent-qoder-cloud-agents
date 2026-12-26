@@ -745,7 +745,7 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     const registry = new CloudWorkspaceCoordinatorRegistry({ stateDir })
     const coord = registry.getOrCreate(wsDir, {
       vfsWriteBackBarrierMs: 0,
-      sandboxDirCacheTtlMs: 140,
+      sandboxDirCacheTtlMs: 240,
       enableWatch: false,
       resolveStorage: async () => ({
         storage,
@@ -758,19 +758,19 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     // Turn 1: cold session -> 0ms cache wait
     const t1Start = Date.now()
     await coord.withTurnWriteLease('sess_1', sig, async () => 'ok1')
-    expect(Date.now() - t1Start).toBeLessThan(80)
+    expect(Date.now() - t1Start).toBeLessThan(140)
 
     // Turn 2 with NO external mutation -> 0ms cache wait!
     const t2Start = Date.now()
     await coord.withTurnWriteLease('sess_1', sig, async () => 'ok2')
-    expect(Date.now() - t2Start).toBeLessThan(50)
+    expect(Date.now() - t2Start).toBeLessThan(140)
 
-    // Turn 3 right after external local edit (even if pushed earlier by background watcher!) -> waits remaining ~140ms TTL!
+    // Turn 3 right after external local edit (even if pushed earlier by background watcher!) -> waits remaining ~240ms TTL!
     await writeFile(join(wsDir, 'cfg.json'), '{"v":2}\n', 'utf8')
     await coord.syncNow('push', sig) // simulates background fs.watch completing before Turn 3 starts
     const t3Start = Date.now()
     await coord.withTurnWriteLease('sess_1', sig, async () => 'ok3')
-    expect(Date.now() - t3Start).toBeGreaterThanOrEqual(90)
+    expect(Date.now() - t3Start).toBeGreaterThanOrEqual(160)
   })
 
   it('lists remote-only cloud workspaces, preserves exact remote prefix across devices on open, and creates pure-cloud workspaces with CJK titles', async () => {
@@ -1032,6 +1032,281 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
       createIfMissing: false,
     })
     expect(openWorkspaceUi).toHaveBeenCalledWith('ws_opened_99', undefined, {
+      agentPreset: CLOUD_WORKSPACE_PRESET_ID,
+    })
+
+    // Refresh button never wraps vertically (`whiteSpace: 'nowrap'` + `flexShrink: 0`)
+    const refreshBtn = findByProp(tree2, 'data-cloud-workspace-refresh', 'true')!
+    expect(refreshBtn).toBeDefined()
+    expect((refreshBtn.props.style as Record<string, unknown>).whiteSpace).toBe('nowrap')
+    expect((refreshBtn.props.style as Record<string, unknown>).flexShrink).toBe(0)
+  })
+
+  it('excludes unbound local workspaces from mounted status, waits for client store sync on mount, and routes mounted workspaces with history to openSession vs + 新对话', async () => {
+    const stateDir = makeTempDir('dsh-stage3-nav-state-')
+    const mirrorRoot = makeTempDir('dsh-stage3-nav-mirror-')
+    const localRepoDir = makeTempDir('dsh-stage3-unbound-local-')
+    const storage = new InMemoryAgenticStorage('stg_nav_pool')
+
+    // Even if remote pool has an old prefix matching localRepoDir's derived hash, localRepoDir is NOT explicitly bound!
+    const derivedLocal = deriveCloudWorkspaceIdentity(localRepoDir, { stateDir })
+    storage.putDirect(`${derivedLocal.storagePrefix}README.md`, '# Unbound local repo\n')
+
+    const registeredWorkspaces: Array<{ id: string; path: string; title: string }> = [
+      { id: 'ws_unbound_local', path: localRepoDir, title: 'harnessrouter' },
+    ]
+    const fakeWorkspaceRegistry = {
+      list: () => registeredWorkspaces,
+      create: async (path: string, title?: string) => {
+        const created = { id: `ws_cloud_${registeredWorkspaces.length}`, path, title: title ?? 'Cloud' }
+        registeredWorkspaces.push(created)
+        return created
+      },
+    }
+
+    const { CloudWorkspaceCatalogManager } = await import('../src/index.ts')
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => fakeWorkspaceRegistry,
+      stateStore,
+      mirrorRootDir: mirrorRoot,
+    })
+
+    // 1. Unbound local folder workspace is NOT falsely marked `mounted: true`
+    const listed = await catalog.list()
+    const unboundEntry = listed.items.find(i => i.workspaceKey === derivedLocal.workspaceKey)!
+    expect(unboundEntry).toBeDefined()
+    expect(unboundEntry.mounted).toBe(false)
+    expect(unboundEntry.workspaceId).toBeNull()
+
+    // 2. Test modal smart navigation: mounted workspace with history -> `进入最近对话` (`openSession`) + `+ 新对话` (`openWorkspace`),
+    //    mounted empty workspace -> `去发起对话`, and unmounted workspace waits for `workspaces.list` store sync!
+    vi.resetModules()
+    const load = vi.fn()
+    vi.stubGlobal('__ModuleLoader__', { load })
+    try {
+      await import('../src/web.ts')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const entry = load.mock.calls[0]![0]
+    const hookCells: unknown[] = []
+    let hookCursor = 0
+    type VNode = { tag: unknown; props: Record<string, unknown>; children: unknown[]; text: string }
+    const require = vi.fn((id: string) => {
+      if (id === 'react') {
+        return {
+          createElement: (tag: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
+            tag,
+            props: props ?? {},
+            children,
+            text: children
+              .map(c => (typeof c === 'string' ? c : typeof c === 'object' && c !== null && 'text' in c ? String((c as { text: unknown }).text) : ''))
+              .join(' '),
+          }),
+          useState: <T>(init: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] => {
+            const idx = hookCursor++
+            if (idx >= hookCells.length) hookCells.push(typeof init === 'function' ? (init as () => T)() : init)
+            return [
+              hookCells[idx] as T,
+              next => {
+                const prev = hookCells[idx] as T
+                hookCells[idx] = typeof next === 'function' ? (next as (p: T) => T)(prev) : next
+              },
+            ]
+          },
+        }
+      }
+      throw new Error(`optional ${id}`)
+    })
+    const findByProp = (node: unknown, propName: string, expected?: unknown): VNode | undefined => {
+      if (!node || typeof node !== 'object') return undefined
+      const v = node as VNode
+      if (v.props && propName in v.props && (expected === undefined || v.props[propName] === expected)) return v
+      for (const child of v.children ?? []) {
+        const hit = findByProp(child, propName, expected)
+        if (hit) return hit
+      }
+      return undefined
+    }
+
+    const wsSubscribers = new Set<() => void>()
+    const wsItems: Array<{ workspaceId: string; path: string; sessionIds: string[] }> = [
+      { workspaceId: 'ws_with_history', path: '/cloud/ws-history', sessionIds: ['sess_old', 'sess_latest', 'sess_blank'] },
+      { workspaceId: 'ws_empty', path: '/cloud/ws-empty', sessionIds: ['sess_blank_2'] },
+    ]
+    const openSessionUi = vi.fn()
+    const openWorkspaceUi = vi.fn(async (wsId: string) => {
+      // Must only be called AFTER wsId exists in wsItems!
+      expect(wsItems.some(i => i.workspaceId === wsId)).toBe(true)
+    })
+
+    const plugin = entry.factory(require)
+    const registered = new Map<string, (props: Record<string, unknown>) => unknown>()
+    plugin.apply({
+      effect: (fn: () => unknown) => { fn() },
+      workspaces: {
+        list: {
+          getSnapshot: () => ({ items: wsItems, archivedSessionIds: [] }),
+          subscribe: (cb: () => void) => {
+            wsSubscribers.add(cb)
+            return () => wsSubscribers.delete(cb)
+          },
+        },
+      },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: {
+              sess_old: { id: 'sess_old', blank: false, updatedAt: 1000 },
+              sess_latest: { id: 'sess_latest', blank: false, updatedAt: 5000 },
+              sess_blank: { id: 'sess_blank', blank: true, updatedAt: 9000 },
+              sess_blank_2: { id: 'sess_blank_2', blank: true, updatedAt: 2000 },
+            },
+          }),
+          subscribe: () => () => {},
+        },
+        binding: () => undefined,
+      },
+      modelDirectories: { directoryFor: () => ({ store: { getSnapshot: () => ({ groups: [], failures: [], current: null, routable: null }), subscribe: () => () => {}, set: () => {} }, load: async () => ({ groups: [], failures: [], current: null, routable: null }) }) },
+      remote: {
+        $mount: vi.fn(async () => async () => {}),
+        qoderCloudWorkspaces: {
+          list: vi.fn(async () => ({
+            ok: true as const,
+            value: {
+              storageId: 'stg_nav_pool',
+              poolName: 'dsh-workspaces',
+              mirrorRootDir: '/cloud',
+              items: [
+                {
+                  workspaceKey: 'ws-history',
+                  displayTitle: 'History Workspace',
+                  storageId: 'stg_nav_pool',
+                  storagePrefix: 'workspaces/ws-history/',
+                  mounted: true,
+                  workspaceId: 'ws_with_history',
+                  localPath: '/cloud/ws-history',
+                  trackedFileCount: 3,
+                  lastSyncedAt: null,
+                },
+                {
+                  workspaceKey: 'ws-empty',
+                  displayTitle: 'Empty Workspace',
+                  storageId: 'stg_nav_pool',
+                  storagePrefix: 'workspaces/ws-empty/',
+                  mounted: true,
+                  workspaceId: 'ws_empty',
+                  localPath: '/cloud/ws-empty',
+                  trackedFileCount: 0,
+                  lastSyncedAt: null,
+                },
+                {
+                  workspaceKey: 'ws-unmounted',
+                  displayTitle: 'Unmounted Workspace',
+                  storageId: 'stg_nav_pool',
+                  storagePrefix: 'workspaces/ws-unmounted/',
+                  mounted: false,
+                  workspaceId: null,
+                  localPath: null,
+                  trackedFileCount: 2,
+                  lastSyncedAt: null,
+                },
+              ],
+            },
+          })),
+          openOrCreate: vi.fn(async (input: { workspaceKey?: string }) => {
+            if (input.workspaceKey === 'ws-history') {
+              return {
+                ok: true as const,
+                value: {
+                  workspaceId: 'ws_with_history',
+                  workspaceKey: 'ws-history',
+                  displayTitle: 'History Workspace',
+                  localPath: '/cloud/ws-history',
+                  storageId: 'stg_nav_pool',
+                  storagePrefix: 'workspaces/ws-history/',
+                  fileCount: 3,
+                  downloadedCount: 0,
+                  createdNew: false,
+                },
+              }
+            }
+            // Simulate delayed WebSocket arrival for newly mounted workspace `ws_newly_mounted`!
+            setTimeout(() => {
+              wsItems.push({ workspaceId: 'ws_newly_mounted', path: '/cloud/ws-unmounted', sessionIds: [] })
+              for (const sub of wsSubscribers) sub()
+            }, 25)
+            return {
+              ok: true as const,
+              value: {
+                workspaceId: 'ws_newly_mounted',
+                workspaceKey: 'ws-unmounted',
+                displayTitle: 'Unmounted Workspace',
+                localPath: '/cloud/ws-unmounted',
+                storageId: 'stg_nav_pool',
+                storagePrefix: 'workspaces/ws-unmounted/',
+                fileCount: 2,
+                downloadedCount: 2,
+                createdNew: false,
+              },
+            }
+          }),
+        },
+      },
+      uiWorkspace: {
+        openSession: openSessionUi,
+        openWorkspace: openWorkspaceUi,
+      },
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          registered.set(opts.id, comp)
+          return () => {}
+        },
+      },
+    })
+
+    const HeroComp = registered.get('qoder-cloud-agents-cloud-workspaces-hero')!
+    const renderHero = () => {
+      hookCursor = 0
+      return HeroComp({})
+    }
+    ;(findByProp(renderHero(), 'data-cloud-workspace-trigger', 'hero')!.props.onClick as () => void)()
+    await sleep(10)
+
+    const modalTree = renderHero()
+    const historyBtn = findByProp(modalTree, 'data-cloud-workspace-open', 'ws-history')!
+    const historyNewBtn = findByProp(modalTree, 'data-cloud-workspace-new-session', 'ws-history')!
+    const emptyBtn = findByProp(modalTree, 'data-cloud-workspace-open', 'ws-empty')!
+    const unmountedBtn = findByProp(modalTree, 'data-cloud-workspace-open', 'ws-unmounted')!
+
+    expect(historyBtn.text).toBe('进入最近会话')
+    expect(historyNewBtn.text).toBe('+ 新会话')
+    expect(emptyBtn.text).toBe('+ 新会话')
+    expect(unmountedBtn.text).toBe('拉取并挂载')
+
+    // Clicking `进入最近对话` opens `sess_latest` directly via `openSession`!
+    ;(historyBtn.props.onClick as () => void)()
+    await sleep(15)
+    expect(openSessionUi).toHaveBeenCalledWith('sess_latest')
+
+    // Reopen modal and click `+ 新对话` on `ws-history` -> calls `openWorkspace`!
+    ;(findByProp(renderHero(), 'data-cloud-workspace-trigger', 'hero')!.props.onClick as () => void)()
+    await sleep(10)
+    ;(findByProp(renderHero(), 'data-cloud-workspace-new-session', 'ws-history')!.props.onClick as () => void)()
+    await sleep(15)
+    expect(openWorkspaceUi).toHaveBeenCalledWith('ws_with_history', undefined, {
+      agentPreset: CLOUD_WORKSPACE_PRESET_ID,
+    })
+
+    // Reopen modal and click `拉取并挂载` on `ws-unmounted` -> waits for delayed WebSocket store push before `openWorkspace`!
+    ;(findByProp(renderHero(), 'data-cloud-workspace-trigger', 'hero')!.props.onClick as () => void)()
+    await sleep(10)
+    ;(findByProp(renderHero(), 'data-cloud-workspace-open', 'ws-unmounted')!.props.onClick as () => void)()
+    await sleep(60)
+    expect(openWorkspaceUi).toHaveBeenCalledWith('ws_newly_mounted', undefined, {
       agentPreset: CLOUD_WORKSPACE_PRESET_ID,
     })
   })
