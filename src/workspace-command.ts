@@ -1,6 +1,6 @@
 /**
- * Slash command `/workspace` (`sync`, `push`, `pull`, `status`, `help`) for Stage 3
- * Cloud-Primary Synchronized Workspaces (`1 User : M Workspaces : N Sessions`).
+ * Slash command `/workspace` (`list`, `open`, `new`, `sync`, `push`, `pull`, `status`, `help`)
+ * for Stage 3 Cloud-Primary Synchronized Workspaces (`1 User : M Workspaces : N Sessions`).
  *
  * @module dsh-agent-qoder-cloud-agents/workspace-command
  */
@@ -8,6 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { QoderCloudAgent } from './agent.ts'
+import type { CloudWorkspaceCatalogManager } from './cloud-workspace-catalog.ts'
 import type { SyncDirection } from './cloud-workspace-sync.ts'
 import type {
   StructuralCommandInvocation,
@@ -16,10 +17,13 @@ import type {
 
 const WORKSPACE_USAGE_TEXT = [
   '用法：',
-  '  /workspace sync    — 免唤醒沙箱双向增量同步本机目录 ⇄ 云端 Agentic Storage（/mnt/buckets/workspace），并追平离线对话进度',
-  '  /workspace push    — 仅将本机新增/修改/删除文件增量上传至云端工作区',
-  '  /workspace pull    — 仅将云端工作区新增/修改/删除文件增量拉回本机（冲突自动另存为 *.qoder-cloud-conflict）',
-  '  /workspace status  — 查看当前工作区键、Agentic Storage 空间与前缀、同步文件数、epoch 与多会话写锁状态',
+  '  /workspace list          — 免唤醒沙箱列出云端 Agentic Storage 中所有工作区及本机挂载状态',
+  '  /workspace open <标识>   — 拉取云端已有工作区到本机托管目录并自动注册进 DSH 左侧工作区列表',
+  '  /workspace new <名称>    — 直接新建纯云端工作区（无需先有本地项目目录）并自动注册进 DSH 工作区列表',
+  '  /workspace sync          — 免唤醒沙箱双向增量同步本机目录 ⇄ 云端 Agentic Storage（/mnt/buckets/workspace），并追平离线对话进度',
+  '  /workspace push          — 仅将本机新增/修改/删除文件增量上传至云端工作区',
+  '  /workspace pull          — 仅将云端工作区新增/修改/删除文件增量拉回本机（冲突自动另存为 *.qoder-cloud-conflict）',
+  '  /workspace status        — 查看当前工作区键、Agentic Storage 空间与前缀、同步文件数、epoch 与多会话写锁状态',
 ].join('\n')
 
 function isWorkspaceCapableAgent(agent: Agent): agent is QoderCloudAgent {
@@ -40,15 +44,91 @@ function parseSubcommand(rawInput: string): { sub: string; rest: string } {
 
 export async function executeWorkspaceCommand(
   invocation: StructuralCommandInvocation,
+  catalog?: CloudWorkspaceCatalogManager,
 ): Promise<StructuralCommandResult> {
   const { agent, rawInput, signal } = invocation
-  if (!isWorkspaceCapableAgent(agent)) {
-    return { kind: 'error', text: '当前会话未由 Qoder Cloud Agents 内核驱动托管，不支持 /workspace。' }
-  }
+  const { sub, rest } = parseSubcommand(rawInput)
 
-  const { sub } = parseSubcommand(rawInput)
   if (sub === 'help' || sub === '--help' || sub === '-h') {
     return { kind: 'success', text: WORKSPACE_USAGE_TEXT }
+  }
+
+  if (sub === 'list' || sub === 'ls') {
+    if (!catalog) {
+      return { kind: 'error', text: '当前宿主未挂载云端工作区目录服务，无法执行 /workspace list。' }
+    }
+    try {
+      const listed = await catalog.list(signal)
+      if (listed.items.length === 0) {
+        return {
+          kind: 'success',
+          text: [
+            `☁️ 云端存储池：${listed.poolName}（${listed.storageId}）`,
+            '当前云端暂无已创建的工作区。',
+            '提示：可执行 `/workspace new <名称>` 或点击界面「☁️ 云端工作区…」直接新建纯云端工作区。',
+          ].join('\n'),
+        }
+      }
+      const rows = listed.items.map((item, idx) => {
+        const mountTag = item.mounted
+          ? `✅ 已挂载本机（${item.localPath}）`
+          : '☁️ 仅在云端（可执行 /workspace open ' + item.workspaceKey + ' 拉取挂载）'
+        const fileTag = item.trackedFileCount !== null ? ` · ${item.trackedFileCount} 文件` : ''
+        return `  ${idx + 1}. ${item.displayTitle} [${item.workspaceKey}]${fileTag}\n     前缀：${item.storagePrefix} · ${mountTag}`
+      })
+      return {
+        kind: 'success',
+        text: [
+          `☁️ 云端工作区列表（存储池 ${listed.poolName} · ${listed.storageId} · 共 ${listed.items.length} 个）：`,
+          ...rows,
+        ].join('\n'),
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      return { kind: 'error', text: `获取云端工作区列表失败：${msg}` }
+    }
+  }
+
+  if (sub === 'open' || sub === 'new' || sub === 'create') {
+    if (!catalog) {
+      return { kind: 'error', text: '当前宿主未挂载云端工作区目录服务，无法打开或新建云端工作区。' }
+    }
+    if (!rest) {
+      return {
+        kind: 'error',
+        text: sub === 'open'
+          ? '请指定要拉取打开的云端工作区标识，例如：`/workspace open my-workspace`（可先用 `/workspace list` 查看）。'
+          : '请指定要新建的云端工作区名称，例如：`/workspace new my-cloud-project`。',
+      }
+    }
+    const createIfMissing = sub === 'new' || sub === 'create'
+    try {
+      const opened = await catalog.openOrCreate(
+        {
+          name: rest,
+          createIfMissing,
+        },
+        signal,
+      )
+      const actionVerb = opened.createdNew ? '已新建纯云端工作区并注册到本机工作区列表' : '已拉取云端工作区并注册到本机工作区列表'
+      return {
+        kind: 'success',
+        text: [
+          `☁️ ${actionVerb}：${opened.displayTitle}（${opened.workspaceKey}）`,
+          `  云端前缀：${opened.storageId} → ${opened.storagePrefix}`,
+          `  本机镜像目录：${opened.localPath}`,
+          `  初始文件同步：共追踪 ${opened.fileCount} 个文件（本次拉取 ${opened.downloadedCount} 个）`,
+          '  下一步：在左侧边栏点击该工作区新建会话，并选择「Qoder 云同步工作区」预设即可多会话共享云端文件。',
+        ].join('\n'),
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      return { kind: 'error', text: `${createIfMissing ? '新建' : '打开'}云端工作区失败：${msg}` }
+    }
+  }
+
+  if (!isWorkspaceCapableAgent(agent)) {
+    return { kind: 'error', text: '当前会话未由 Qoder Cloud Agents 内核驱动托管，不支持 /workspace。' }
   }
 
   if (sub === 'status') {
@@ -124,12 +204,12 @@ export async function executeWorkspaceCommand(
   }
 }
 
-export function registerWorkspaceCommand(ctx: Context): void {
+export function registerWorkspaceCommand(ctx: Context, catalog?: CloudWorkspaceCatalogManager): void {
   const registry = ctx.commands
   if (!registry) return
   const active = new Set<Promise<StructuralCommandResult>>()
   const handler = (invocation: StructuralCommandInvocation): Promise<StructuralCommandResult> => {
-    const op = executeWorkspaceCommand(invocation)
+    const op = executeWorkspaceCommand(invocation, catalog)
     active.add(op)
     const retire = (): void => { active.delete(op) }
     void op.then(retire, retire)
@@ -140,9 +220,9 @@ export function registerWorkspaceCommand(ctx: Context): void {
     yield async () => { await Promise.allSettled(active) }
     yield registry.register({
       name: 'workspace',
-      description: '云同步工作区管理：免唤醒沙箱双向增量同步本机目录与 Qoder Agentic Storage（sync / push / pull / status）',
+      description: '云同步工作区管理：浏览/拉取/新建云端工作区及免唤醒沙箱双向同步（list / open / new / sync / push / pull / status）',
       input: {
-        hint: 'sync | push | pull | status',
+        hint: 'list | open <key> | new <name> | sync | push | pull | status',
       },
       handler,
     })

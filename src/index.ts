@@ -68,6 +68,7 @@ import {
 } from './agentic-storage.ts'
 import {
   CLOUD_CONFLICT_SUFFIX,
+  CLOUD_WORKSPACE_METADATA_FILENAME,
   CloudWorkspaceCoordinator,
   CloudWorkspaceCoordinatorRegistry,
   MAX_AGENTIC_STORAGE_OBJECT_PATH_BYTES,
@@ -80,8 +81,21 @@ import {
   type CloudWorkspaceIdentity,
   type CloudWorkspaceSyncSummary,
   type SyncDirection,
+  type WorkspacePrefixBindingRecord,
   type WorkspaceSyncManifest,
 } from './cloud-workspace-sync.ts'
+import {
+  CloudWorkspaceCatalogManager,
+  QoderCloudWorkspacesRemoteService,
+  defaultCloudWorkspacesMirrorRoot,
+  normalizeCloudWorkspaceName,
+  type CloudWorkspaceCatalogEntry,
+  type CloudWorkspaceCatalogResult,
+  type HostWorkspaceEntityLike,
+  type HostWorkspaceRegistryLike,
+  type OpenCloudWorkspaceInput,
+  type OpenCloudWorkspaceResult,
+} from './cloud-workspace-catalog.ts'
 import {
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
@@ -157,6 +171,7 @@ export {
 } from './agentic-storage.ts'
 export {
   CLOUD_CONFLICT_SUFFIX,
+  CLOUD_WORKSPACE_METADATA_FILENAME,
   CloudWorkspaceCoordinator,
   CloudWorkspaceCoordinatorRegistry,
   MAX_AGENTIC_STORAGE_OBJECT_PATH_BYTES,
@@ -169,8 +184,21 @@ export {
   type CloudWorkspaceIdentity,
   type CloudWorkspaceSyncSummary,
   type SyncDirection,
+  type WorkspacePrefixBindingRecord,
   type WorkspaceSyncManifest,
 } from './cloud-workspace-sync.ts'
+export {
+  CloudWorkspaceCatalogManager,
+  QoderCloudWorkspacesRemoteService,
+  defaultCloudWorkspacesMirrorRoot,
+  normalizeCloudWorkspaceName,
+  type CloudWorkspaceCatalogEntry,
+  type CloudWorkspaceCatalogResult,
+  type HostWorkspaceEntityLike,
+  type HostWorkspaceRegistryLike,
+  type OpenCloudWorkspaceInput,
+  type OpenCloudWorkspaceResult,
+} from './cloud-workspace-catalog.ts'
 export {
   automaticModel,
   matchCatalogModel,
@@ -401,6 +429,7 @@ export interface RawConfig {
   transport?: QoderCloudAgentsTransport
   /** Optional sync state directory override and barrier tuning for deterministic tests. */
   workspaceSyncStateDir?: string
+  cloudWorkspacesMirrorDir?: string
   vfsWriteBackBarrierMs?: number
   sandboxDirCacheTtlMs?: number
   enableWorkspaceWatch?: boolean
@@ -456,6 +485,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     defaultModel: z.string().default(DEFAULT_MODEL_ID),
     transport: z.any(),
     workspaceSyncStateDir: z.string(),
+    cloudWorkspacesMirrorDir: z.string(),
     vfsWriteBackBarrierMs: z.number().min(0),
     sandboxDirCacheTtlMs: z.number().min(0),
     enableWorkspaceWatch: z.boolean(),
@@ -483,6 +513,8 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
   private cachedClient: QoderCloudAgentsTransport | undefined
   private catalogAdapter!: QoderCloudModelCatalogAdapter
   readonly workspaceCoordinators: CloudWorkspaceCoordinatorRegistry
+  readonly workspaceCatalog: CloudWorkspaceCatalogManager
+  private workspacesRemoteService?: QoderCloudWorkspacesRemoteService
   private readonly vfsWriteBackBarrierMs?: number
   private readonly sandboxDirCacheTtlMs?: number
   private readonly enableWorkspaceWatch?: boolean
@@ -492,6 +524,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     config: Config & {
       transport?: QoderCloudAgentsTransport
       workspaceSyncStateDir?: string
+      cloudWorkspacesMirrorDir?: string
       vfsWriteBackBarrierMs?: number
       sandboxDirCacheTtlMs?: number
       enableWorkspaceWatch?: boolean
@@ -501,6 +534,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     const {
       transport,
       workspaceSyncStateDir,
+      cloudWorkspacesMirrorDir,
       vfsWriteBackBarrierMs,
       sandboxDirCacheTtlMs,
       enableWorkspaceWatch,
@@ -512,6 +546,23 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     this.enableWorkspaceWatch = enableWorkspaceWatch
     this.workspaceCoordinators = new CloudWorkspaceCoordinatorRegistry({
       ...(workspaceSyncStateDir ? { stateDir: workspaceSyncStateDir } : {}),
+    })
+    this.workspaceCatalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async signal => {
+        const client = await this.resolveClient(signal)
+        if (!client.agenticStorage) {
+          throw new Error('当前 Qoder Cloud Agents 客户端传输层未启用 Agentic Storage 云端工作区支持。')
+        }
+        return client.agenticStorage
+      },
+      getWorkspaceRegistry: () =>
+        (
+          this.runtime.ctx as unknown as {
+            get(key: 'workspaceRegistry'): HostWorkspaceRegistryLike | undefined
+          }
+        ).get('workspaceRegistry'),
+      stateStore: this.workspaceCoordinators.stateStore,
+      ...(cloudWorkspacesMirrorDir ? { mirrorRootDir: cloudWorkspacesMirrorDir } : {}),
     })
     this.config = {
       ...rest,
@@ -537,8 +588,14 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
 
     ctx.inject(['commands'], (commandCtx: Context) => {
       registerHandoffCommand(commandCtx)
-      registerWorkspaceCommand(commandCtx)
+      registerWorkspaceCommand(commandCtx, this.workspaceCatalog)
     })
+
+    if (
+      (ctx as unknown as { get(key: string): unknown }).get('qoderCloudWorkspaces') === undefined
+    ) {
+      this.workspacesRemoteService = new QoderCloudWorkspacesRemoteService(ctx, this.workspaceCatalog)
+    }
 
     this.catalogAdapter = new QoderCloudModelCatalogAdapter(signal => this.resolveClient(signal), undefined, ctx)
     ctx.effect(

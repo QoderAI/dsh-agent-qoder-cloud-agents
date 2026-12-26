@@ -12,7 +12,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { watch, realpathSync, type FSWatcher } from 'node:fs'
+import { readFileSync, realpathSync, watch, type FSWatcher } from 'node:fs'
 import {
   lstat,
   mkdir,
@@ -48,6 +48,9 @@ export const MAX_CLOUD_WORKSPACE_SINGLE_FILE_BYTES = 32 * 1024 * 1024
 export const MAX_AGENTIC_STORAGE_OBJECT_PATH_BYTES = 1024
 /** Suffix written alongside local files when both local and cloud modified the same file concurrently. */
 export const CLOUD_CONFLICT_SUFFIX = '.qoder-cloud-conflict'
+/** Hidden remote anchor metadata file stored inside cloud-created workspaces (`workspaces/<key>/.qoder-cloud-workspace.json`). */
+export const CLOUD_WORKSPACE_METADATA_FILENAME = '.qoder-cloud-workspace.json'
+const BINDINGS_REGISTRY_FILENAME = '_bindings.json'
 
 const HEAVY_SKIP_EXT_RE = /\.(?:mp4|mov|webm|mkv|avi|zip|tar|gz|tgz|bz2|xz|7z|dmg|pkg|iso|exe|dll|so|dylib|whl|jar|war)$/i
 
@@ -95,7 +98,51 @@ export interface CloudWorkspaceIdentity {
   readonly mountDir: string
 }
 
-export function deriveCloudWorkspaceIdentity(cwd?: string): CloudWorkspaceIdentity {
+export interface WorkspacePrefixBindingRecord {
+  readonly workspaceKey: string
+  readonly storagePrefix: string
+  readonly workspaceName: string
+  readonly displayTitle?: string
+  readonly createdAt: string
+}
+
+const workspacePrefixBindingSchema = z.object({
+  workspaceKey: z.string().min(1),
+  storagePrefix: z.string().min(1),
+  workspaceName: z.string().min(1),
+  displayTitle: z.string().optional(),
+  createdAt: z.string().min(1),
+})
+
+const workspacePrefixBindingsMapSchema = z.record(z.string(), workspacePrefixBindingSchema)
+
+function defaultWorkspaceSyncStateDir(): string {
+  return join(homedir(), '.dsh', 'storages', 'qoder-cloud-workspaces')
+}
+
+function loadBindingsFromDirSync(stateDir: string): Record<string, WorkspacePrefixBindingRecord> {
+  try {
+    const raw = readFileSync(join(stateDir, BINDINGS_REGISTRY_FILENAME), 'utf8')
+    const parsed = workspacePrefixBindingsMapSchema.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : {}
+  } catch {
+    return {}
+  }
+}
+
+function sanitizeEnvironmentName(workspaceKey: string): string {
+  const clean = workspaceKey
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 44)
+  return `dsh-cloud-ws-${clean || 'workspace'}`
+}
+
+export function deriveCloudWorkspaceIdentity(
+  cwd?: string,
+  options?: { readonly stateDir?: string },
+): CloudWorkspaceIdentity {
   const trimmed = cwd?.trim()
   if (!trimmed) {
     return {
@@ -112,6 +159,21 @@ export function deriveCloudWorkspaceIdentity(cwd?: string): CloudWorkspaceIdenti
   } catch {
     canonicalCwd = resolve(trimmed)
   }
+  const bindings = loadBindingsFromDirSync(options?.stateDir ?? defaultWorkspaceSyncStateDir())
+  const explicit = bindings[canonicalCwd]
+  if (explicit) {
+    const normalizedPrefix = explicit.storagePrefix.endsWith('/')
+      ? explicit.storagePrefix
+      : `${explicit.storagePrefix}/`
+    return {
+      workspaceKey: explicit.workspaceKey,
+      workspaceName: explicit.workspaceName || explicit.workspaceKey,
+      canonicalCwd,
+      storagePrefix: normalizedPrefix,
+      environmentName: sanitizeEnvironmentName(explicit.workspaceKey),
+      mountDir: CLOUD_WORKSPACE_MOUNT_DIR,
+    }
+  }
   const rawBase = basename(canonicalCwd)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
@@ -124,7 +186,7 @@ export function deriveCloudWorkspaceIdentity(cwd?: string): CloudWorkspaceIdenti
     workspaceName,
     canonicalCwd,
     storagePrefix: `workspaces/${workspaceKey}/`,
-    environmentName: `dsh-cloud-ws-${workspaceKey}`,
+    environmentName: sanitizeEnvironmentName(workspaceKey),
     mountDir: CLOUD_WORKSPACE_MOUNT_DIR,
   }
 }
@@ -138,6 +200,7 @@ export function shouldExcludeSyncPath(relPosixPath: string): boolean {
   if (
     fileName === '.DS_Store' ||
     fileName === '.qoder-handoff-baseline.json' ||
+    fileName === CLOUD_WORKSPACE_METADATA_FILENAME ||
     fileName.endsWith('.qoder-cloud') ||
     fileName.endsWith(CLOUD_CONFLICT_SUFFIX) ||
     SECRET_FILENAMES.has(fileName) ||
@@ -194,12 +257,41 @@ export class WorkspaceSyncStateStore {
   readonly stateDir: string
 
   constructor(stateDir?: string) {
-    this.stateDir = stateDir ?? join(homedir(), '.dsh', 'storages', 'qoder-cloud-workspaces')
+    this.stateDir = stateDir ?? defaultWorkspaceSyncStateDir()
   }
 
   private manifestPath(workspaceKey: string): string {
     const safeKey = workspaceKey.replace(/[^a-zA-Z0-9._-]+/g, '_')
     return join(this.stateDir, `${safeKey}.json`)
+  }
+
+  private bindingsPath(): string {
+    return join(this.stateDir, BINDINGS_REGISTRY_FILENAME)
+  }
+
+  loadBindingsSync(): Record<string, WorkspacePrefixBindingRecord> {
+    return loadBindingsFromDirSync(this.stateDir)
+  }
+
+  findCwdForWorkspaceKey(workspaceKey: string): string | undefined {
+    const bindings = this.loadBindingsSync()
+    for (const [cwd, record] of Object.entries(bindings)) {
+      if (record.workspaceKey === workspaceKey) return cwd
+    }
+    return undefined
+  }
+
+  async saveBinding(canonicalCwd: string, record: WorkspacePrefixBindingRecord): Promise<void> {
+    await mkdir(this.stateDir, { recursive: true })
+    const current = this.loadBindingsSync()
+    const next: Record<string, WorkspacePrefixBindingRecord> = {
+      ...current,
+      [canonicalCwd]: record,
+    }
+    const target = this.bindingsPath()
+    const tmp = `${target}.tmp-${process.pid}-${++tempWriteSeq}`
+    await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8')
+    await rename(tmp, target)
   }
 
   async load(workspaceKey: string): Promise<WorkspaceSyncManifest | undefined> {
@@ -407,6 +499,11 @@ export async function reconcileCloudWorkspace(
   const nextEpoch = (prevManifest?.epoch ?? 0) + (bumpEpoch ? 1 : 0)
 
   const remoteMap = await storage.listTreeRecursive(storageId, identity.storagePrefix, signal)
+  for (const rel of [...remoteMap.keys()]) {
+    if (shouldExcludeSyncPath(rel)) {
+      remoteMap.delete(rel)
+    }
+  }
 
   // Headless workspace without a local directory: track remote listing only.
   if (!identity.canonicalCwd) {
@@ -1123,11 +1220,15 @@ export class CloudWorkspaceCoordinatorRegistry {
     this.stateStore = new WorkspaceSyncStateStore(options?.stateDir)
   }
 
+  resolveIdentity(cwd?: string): CloudWorkspaceIdentity {
+    return deriveCloudWorkspaceIdentity(cwd, { stateDir: this.stateStore.stateDir })
+  }
+
   getOrCreate(
     cwd: string | undefined,
     deps: Omit<CloudWorkspaceCoordinatorDeps, 'identity' | 'stateStore'>,
   ): CloudWorkspaceCoordinator {
-    const identity = deriveCloudWorkspaceIdentity(cwd)
+    const identity = this.resolveIdentity(cwd)
     let coordinator = this.coordinators.get(identity.workspaceKey)
     if (!coordinator) {
       coordinator = new CloudWorkspaceCoordinator({

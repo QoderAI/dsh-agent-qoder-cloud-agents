@@ -327,7 +327,7 @@ export class QoderCloudAgent implements Agent {
         if (!client.agenticStorage || !client.ensureCloudWorkspaceEnvironment) {
           throw new Error('当前 Qoder Cloud Agents 客户端传输层未启用 Agentic Storage 云同步工作区支持。')
         }
-        const identity = deriveCloudWorkspaceIdentity(this.session.header.cwd)
+        const identity = registry.resolveIdentity(this.session.header.cwd)
         const envInfo = await client.ensureCloudWorkspaceEnvironment(
           {
             workspaceKey: identity.workspaceKey,
@@ -349,7 +349,9 @@ export class QoderCloudAgent implements Agent {
   }
 
   getCloudWorkspaceStatus(): CloudWorkspaceStatusView {
-    const identity = deriveCloudWorkspaceIdentity(this.session.header.cwd)
+    const identity = this.deps.workspaceCoordinators
+      ? this.deps.workspaceCoordinators.resolveIdentity(this.session.header.cwd)
+      : deriveCloudWorkspaceIdentity(this.session.header.cwd)
     const coord = this.workspaceCoordinator
     const state = this.handoff.state
     const summary = coord?.lastSyncSummary

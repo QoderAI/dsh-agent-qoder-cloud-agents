@@ -768,4 +768,267 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     await coord.withTurnWriteLease('sess_1', sig, async () => 'ok3')
     expect(Date.now() - t3Start).toBeGreaterThanOrEqual(90)
   })
+
+  it('lists remote-only cloud workspaces, preserves exact remote prefix across devices on open, and creates pure-cloud workspaces with CJK titles', async () => {
+    const stateDirDeviceB = makeTempDir('dsh-stage3-cat-state-')
+    const mirrorRootDeviceB = makeTempDir('dsh-stage3-cat-mirror-')
+    const storage = new InMemoryAgenticStorage('stg_catalog_pool')
+
+    // Simulate a cloud workspace created earlier on Mobile / Device A:
+    storage.putDirect(
+      'workspaces/mobile-notes-a1b2c3d4/README.md',
+      '# Mobile Field Notes\nCaptured while laptop was closed.\n',
+    )
+    storage.putDirect(
+      'workspaces/mobile-notes-a1b2c3d4/data/summary.json',
+      '{"items":42}\n',
+    )
+
+    const registeredWorkspaces: Array<{ id: string; path: string; title: string }> = []
+    const fakeWorkspaceRegistry = {
+      list: () => registeredWorkspaces,
+      create: async (path: string, title?: string) => {
+        const existing = registeredWorkspaces.find(w => w.path === path)
+        if (existing) return existing
+        const created = {
+          id: `ws_reg_${registeredWorkspaces.length + 1}`,
+          path,
+          title: title ?? 'Untitled',
+        }
+        registeredWorkspaces.push(created)
+        return created
+      },
+    }
+
+    const { CloudWorkspaceCatalogManager } = await import('../src/index.ts')
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => fakeWorkspaceRegistry,
+      stateStore: new WorkspaceSyncStateStore(stateDirDeviceB),
+      mirrorRootDir: mirrorRootDeviceB,
+    })
+
+    // 1. Zero-sandbox listing sees remote-only workspace as unmounted
+    const initialList = await catalog.list()
+    expect(initialList.storageId).toBe('stg_catalog_pool')
+    expect(initialList.items).toHaveLength(1)
+    expect(initialList.items[0]).toMatchObject({
+      workspaceKey: 'mobile-notes-a1b2c3d4',
+      storagePrefix: 'workspaces/mobile-notes-a1b2c3d4/',
+      mounted: false,
+      workspaceId: null,
+    })
+
+    // 2. Open remote-only workspace on Device B -> pulls files, binds exact remote prefix, registers into DSH
+    const openedRemote = await catalog.openOrCreate({
+      workspaceKey: 'mobile-notes-a1b2c3d4',
+    })
+    expect(openedRemote.createdNew).toBe(false)
+    expect(openedRemote.workspaceId).toBe('ws_reg_1')
+    expect(openedRemote.storagePrefix).toBe('workspaces/mobile-notes-a1b2c3d4/')
+    expect(openedRemote.fileCount).toBe(2)
+    expect(openedRemote.downloadedCount).toBe(2)
+    expect(await readFile(join(openedRemote.localPath, 'README.md'), 'utf8')).toContain('Mobile Field Notes')
+    expect(await readFile(join(openedRemote.localPath, 'data/summary.json'), 'utf8')).toBe('{"items":42}\n')
+
+    // Critical invariant: deriveCloudWorkspaceIdentity on Device B's mirror path MUST return the exact remote prefix!
+    const boundIdentity = deriveCloudWorkspaceIdentity(openedRemote.localPath, { stateDir: stateDirDeviceB })
+    expect(boundIdentity.workspaceKey).toBe('mobile-notes-a1b2c3d4')
+    expect(boundIdentity.storagePrefix).toBe('workspaces/mobile-notes-a1b2c3d4/')
+
+    // 3. Create a brand-new pure-cloud workspace with a Chinese title (no pre-existing local folder!)
+    const createdPureCloud = await catalog.openOrCreate({
+      name: 'Q4 经营分析报告',
+      createIfMissing: true,
+    })
+    expect(createdPureCloud.createdNew).toBe(true)
+    expect(createdPureCloud.displayTitle).toBe('Q4 经营分析报告')
+    expect(createdPureCloud.workspaceKey).toMatch(/^q4-[0-9a-f]{8}$/)
+    expect(createdPureCloud.workspaceId).toBe('ws_reg_2')
+    // Anchor file stays cloud-side only and never pollutes local mirror folder
+    await expect(lstat(join(createdPureCloud.localPath, '.qoder-cloud-workspace.json'))).rejects.toThrow()
+
+    // 4. A third device listing the same storage pool immediately discovers BOTH workspaces and recovers the Chinese title!
+    const stateDirDeviceC = makeTempDir('dsh-stage3-cat-state-c-')
+    const catalogDeviceC = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => undefined,
+      stateStore: new WorkspaceSyncStateStore(stateDirDeviceC),
+      mirrorRootDir: makeTempDir('dsh-stage3-cat-mirror-c-'),
+    })
+    const deviceCList = await catalogDeviceC.list()
+    expect(deviceCList.items.map(i => i.displayTitle).sort()).toEqual([
+      'Q4 经营分析报告',
+      'mobile-notes-a1b2c3d4',
+    ])
+
+    // 5. Slash commands `/workspace list`, `/workspace new`, `/workspace open` work end-to-end
+    const dummyAgent = {} as unknown as QoderCloudAgent
+    const listCmd = await executeWorkspaceCommand(
+      { agent: dummyAgent, rawInput: 'list', signal: new AbortController().signal },
+      catalog,
+    )
+    expect(listCmd.kind).toBe('success')
+    expect(listCmd.text).toContain('Q4 经营分析报告')
+    expect(listCmd.text).toContain('已挂载本机')
+
+    const newCmd = await executeWorkspaceCommand(
+      { agent: dummyAgent, rawInput: 'new alpha-cloud-lab', signal: new AbortController().signal },
+      catalog,
+    )
+    expect(newCmd.kind).toBe('success')
+    expect(newCmd.text).toContain('alpha-cloud-lab')
+    expect(registeredWorkspaces).toHaveLength(3)
+  })
+
+  it('mounts Hero and Sidebar cloud-workspace picker buttons in Web UI and opens selected workspace in qoder-cloud-workspace preset', async () => {
+    vi.resetModules()
+    const load = vi.fn()
+    vi.stubGlobal('__ModuleLoader__', { load })
+    try {
+      await import('../src/web.ts')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const entry = load.mock.calls[0]![0]
+
+    // Stateful mini hook harness to drive modal open -> list -> createNew -> uiWorkspace.openWorkspace
+    const hookCells: unknown[] = []
+    let hookCursor = 0
+    const useState = <T>(init: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] => {
+      const idx = hookCursor++
+      if (idx >= hookCells.length) {
+        hookCells.push(typeof init === 'function' ? (init as () => T)() : init)
+      }
+      const setter = (next: T | ((prev: T) => T)) => {
+        const prev = hookCells[idx] as T
+        hookCells[idx] = typeof next === 'function' ? (next as (p: T) => T)(prev) : next
+      }
+      return [hookCells[idx] as T, setter]
+    }
+
+    type VNode = {
+      tag: unknown
+      props: Record<string, unknown>
+      children: unknown[]
+    }
+    const findByProp = (node: unknown, propName: string, expected?: unknown): VNode | undefined => {
+      if (!node || typeof node !== 'object') return undefined
+      const v = node as VNode
+      if (v.props && propName in v.props && (expected === undefined || v.props[propName] === expected)) {
+        return v
+      }
+      for (const child of v.children ?? []) {
+        const hit = findByProp(child, propName, expected)
+        if (hit) return hit
+      }
+      return undefined
+    }
+
+    const require = vi.fn((id: string) => {
+      if (id === 'react') {
+        return {
+          createElement: (tag: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
+            tag,
+            props: props ?? {},
+            children,
+          }),
+          useState,
+        }
+      }
+      throw new Error(`optional module ${id} not needed in unit harness`)
+    })
+
+    const listRpc = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        storageId: 'stg_ui_1',
+        poolName: 'dsh-workspaces',
+        mirrorRootDir: '/Users/demo/cloud-workspaces',
+        items: [
+          {
+            workspaceKey: 'remote-proj-1',
+            displayTitle: 'Remote Project 1',
+            storageId: 'stg_ui_1',
+            storagePrefix: 'workspaces/remote-proj-1/',
+            mounted: false,
+            workspaceId: null,
+            localPath: null,
+            trackedFileCount: 5,
+            lastSyncedAt: '2026-12-26T04:00:00Z',
+          },
+        ],
+      },
+    }))
+    const openOrCreateRpc = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        workspaceId: 'ws_opened_99',
+        workspaceKey: 'remote-proj-1',
+        displayTitle: 'Remote Project 1',
+        localPath: '/Users/demo/cloud-workspaces/remote-proj-1',
+        storageId: 'stg_ui_1',
+        storagePrefix: 'workspaces/remote-proj-1/',
+        fileCount: 5,
+        downloadedCount: 5,
+        createdNew: false,
+      },
+    }))
+    const openWorkspaceUi = vi.fn(async () => {})
+
+    const plugin = entry.factory(require)
+    const registered = new Map<string, (props: Record<string, unknown>) => unknown>()
+    plugin.apply({
+      effect: vi.fn(),
+      remote: {
+        $mount: vi.fn(async () => async () => {}),
+        qoderCloudWorkspaces: {
+          list: listRpc,
+          openOrCreate: openOrCreateRpc,
+        },
+      },
+      uiWorkspace: {
+        openWorkspace: openWorkspaceUi,
+      },
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          registered.set(opts.id, comp)
+          return () => {}
+        },
+      },
+    })
+
+    expect(registered.has('qoder-cloud-agents-cloud-workspaces-hero')).toBe(true)
+    expect(registered.has('qoder-cloud-agents-cloud-workspaces-sidebar')).toBe(true)
+
+    const HeroComp = registered.get('qoder-cloud-agents-cloud-workspaces-hero')!
+    const renderHero = () => {
+      hookCursor = 0
+      return HeroComp({})
+    }
+
+    // Initial render: modal closed, trigger button visible
+    const tree1 = renderHero()
+    const triggerBtn = findByProp(tree1, 'data-cloud-workspace-trigger', 'hero')!
+    expect(triggerBtn).toBeDefined()
+    ;(triggerBtn.props.onClick as () => void)()
+    await sleep(10)
+
+    expect(listRpc).toHaveBeenCalledTimes(1)
+    const tree2 = renderHero()
+    const openItemBtn = findByProp(tree2, 'data-cloud-workspace-open', 'remote-proj-1')!
+    expect(openItemBtn).toBeDefined()
+    ;(openItemBtn.props.onClick as () => void)()
+    await sleep(10)
+
+    expect(openOrCreateRpc).toHaveBeenCalledWith({
+      workspaceKey: 'remote-proj-1',
+      name: 'Remote Project 1',
+      createIfMissing: false,
+    })
+    expect(openWorkspaceUi).toHaveBeenCalledWith('ws_opened_99', undefined, {
+      agentPreset: CLOUD_WORKSPACE_PRESET_ID,
+    })
+  })
 })
