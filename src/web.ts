@@ -701,8 +701,8 @@ function factory(require: BrowserRequire) {
               : !entry.mounted
                 ? '拉取并挂载'
                 : hasExistingSession
-                  ? '进入最近对话'
-                  : '去发起对话'
+                  ? '进入最近会话'
+                  : '+ 新会话'
 
             return h(
               'div',
@@ -775,27 +775,50 @@ function factory(require: BrowserRequire) {
                     type: 'button',
                     'data-cloud-workspace-open': entry.workspaceKey,
                     disabled: busy,
+                    title:
+                      entry.mounted && !hasExistingSession
+                        ? `在云工作区「${entry.displayTitle}」下新开一条独立会话（共享云端文件）`
+                        : undefined,
                     onClick: () =>
                       params.onOpenExisting(entry, hasExistingSession ? 'auto' : 'new-session'),
-                    style: {
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                      whiteSpace: 'nowrap',
-                      height: 30,
-                      padding: '0 12px',
-                      borderRadius: 8,
-                      border: entry.mounted
-                        ? '1px solid rgba(13, 148, 136, 0.4)'
-                        : '1px solid rgba(2, 132, 199, 0.45)',
-                      background: entry.mounted ? 'rgba(13, 148, 136, 0.1)' : '#0284C7',
-                      color: entry.mounted ? '#0F766E' : '#FFFFFF',
-                      fontWeight: 600,
-                      fontSize: 12.5,
-                      cursor: busy ? 'not-allowed' : 'pointer',
-                      opacity: busy && !isActing ? 0.55 : 1,
-                    },
+                    style:
+                      entry.mounted && !hasExistingSession
+                        ? {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                            whiteSpace: 'nowrap',
+                            height: 30,
+                            padding: '0 10px',
+                            borderRadius: 8,
+                            border: '1px solid var(--dsw-alias-border-primary, rgba(148,163,184,0.36))',
+                            background: 'var(--dsw-alias-bg-primary, #ffffff)',
+                            color: 'var(--dsw-alias-label-secondary, #475569)',
+                            fontWeight: 600,
+                            fontSize: 12,
+                            cursor: busy ? 'not-allowed' : 'pointer',
+                            opacity: busy && !isActing ? 0.55 : 1,
+                          }
+                        : {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                            whiteSpace: 'nowrap',
+                            height: 30,
+                            padding: '0 12px',
+                            borderRadius: 8,
+                            border: entry.mounted
+                              ? '1px solid rgba(13, 148, 136, 0.4)'
+                              : '1px solid rgba(2, 132, 199, 0.45)',
+                            background: entry.mounted ? 'rgba(13, 148, 136, 0.1)' : '#0284C7',
+                            color: entry.mounted ? '#0F766E' : '#FFFFFF',
+                            fontWeight: 600,
+                            fontSize: 12.5,
+                            cursor: busy ? 'not-allowed' : 'pointer',
+                            opacity: busy && !isActing ? 0.55 : 1,
+                          },
                   },
                   primaryLabel,
                 ),
@@ -806,7 +829,7 @@ function factory(require: BrowserRequire) {
                         type: 'button',
                         'data-cloud-workspace-new-session': entry.workspaceKey,
                         disabled: busy,
-                        title: `在云工作区「${entry.displayTitle}」下新开一条独立对话（共享云端文件）`,
+                        title: `在云工作区「${entry.displayTitle}」下新开一条独立会话（共享云端文件）`,
                         onClick: () => params.onOpenExisting(entry, 'new-session'),
                         style: {
                           display: 'inline-flex',
@@ -826,7 +849,7 @@ function factory(require: BrowserRequire) {
                           opacity: busy && !isActing ? 0.55 : 1,
                         },
                       },
-                      '+ 新对话',
+                      '+ 新会话',
                     )
                   : null,
               ),
