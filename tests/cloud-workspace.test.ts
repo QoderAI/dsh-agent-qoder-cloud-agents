@@ -558,6 +558,7 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
       defaultModel: 'standard',
       workspaceSyncStateDir: syncStateDir,
       vfsWriteBackBarrierMs: 5,
+      sandboxDirCacheTtlMs: 0,
       enableWorkspaceWatch: false,
     })
     await new Promise<void>(resolve => {
@@ -728,5 +729,43 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     expect(setDraft).toHaveBeenCalledWith('/workspace sync')
     node.children[2]!.props.onClick!()
     expect(setDraft).toHaveBeenCalledWith('/workspace status')
+  })
+
+  it('enforces warm-sandbox DirCacheTime coherence barrier only when external mutations occurred since last turn', async () => {
+    const wsDir = makeTempDir('dsh-stage3-dircache-')
+    const stateDir = makeTempDir('dsh-stage3-dircache-idx-')
+    const storage = new InMemoryAgenticStorage('stg_dircache_test')
+    await writeFile(join(wsDir, 'cfg.json'), '{"v":1}\n', 'utf8')
+
+    const { CloudWorkspaceCoordinatorRegistry } = await import('../src/index.ts')
+    const registry = new CloudWorkspaceCoordinatorRegistry({ stateDir })
+    const coord = registry.getOrCreate(wsDir, {
+      vfsWriteBackBarrierMs: 0,
+      sandboxDirCacheTtlMs: 140,
+      enableWatch: false,
+      resolveStorage: async () => ({
+        storage,
+        storageId: storage.storageId,
+        cloudEnvironmentId: 'env_1',
+      }),
+    })
+
+    const sig = new AbortController().signal
+    // Turn 1: cold session -> 0ms cache wait
+    const t1Start = Date.now()
+    await coord.withTurnWriteLease('sess_1', sig, async () => 'ok1')
+    expect(Date.now() - t1Start).toBeLessThan(80)
+
+    // Turn 2 with NO external mutation -> 0ms cache wait!
+    const t2Start = Date.now()
+    await coord.withTurnWriteLease('sess_1', sig, async () => 'ok2')
+    expect(Date.now() - t2Start).toBeLessThan(50)
+
+    // Turn 3 right after external local edit (even if pushed earlier by background watcher!) -> waits remaining ~140ms TTL!
+    await writeFile(join(wsDir, 'cfg.json'), '{"v":2}\n', 'utf8')
+    await coord.syncNow('push', sig) // simulates background fs.watch completing before Turn 3 starts
+    const t3Start = Date.now()
+    await coord.withTurnWriteLease('sess_1', sig, async () => 'ok3')
+    expect(Date.now() - t3Start).toBeGreaterThanOrEqual(90)
   })
 })

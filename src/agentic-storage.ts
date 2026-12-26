@@ -345,7 +345,7 @@ export class QoderAgenticStorageHttpClient implements AgenticStorageClient {
     const files = new Map<string, AgenticStorageRemoteFile>()
     const queue: string[] = [normalizedRoot]
     const visited = new Set<string>()
-    const concurrency = 6
+    const concurrency = 16
 
     while (queue.length > 0) {
       signal?.throwIfAborted()

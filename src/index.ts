@@ -51,6 +51,7 @@ import {
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
+  DEFAULT_SANDBOX_DIR_CACHE_TTL_MS,
   DEFAULT_VFS_WRITEBACK_BARRIER_MS,
   PREFERRED_CLOUD_ENV_NAMES,
   QODER_CLOUD_AGENTS_PROVIDER,
@@ -137,6 +138,7 @@ export {
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
+  DEFAULT_SANDBOX_DIR_CACHE_TTL_MS,
   DEFAULT_SELF_HOSTED_ENV_NAME,
   DEFAULT_VFS_WRITEBACK_BARRIER_MS,
   PREFERRED_CLOUD_ENV_NAMES,
@@ -400,6 +402,7 @@ export interface RawConfig {
   /** Optional sync state directory override and barrier tuning for deterministic tests. */
   workspaceSyncStateDir?: string
   vfsWriteBackBarrierMs?: number
+  sandboxDirCacheTtlMs?: number
   enableWorkspaceWatch?: boolean
 }
 
@@ -454,6 +457,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     transport: z.any(),
     workspaceSyncStateDir: z.string(),
     vfsWriteBackBarrierMs: z.number().min(0),
+    sandboxDirCacheTtlMs: z.number().min(0),
     enableWorkspaceWatch: z.boolean(),
     agents: z.array(z.object({
       id: z.string().required(),
@@ -480,6 +484,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
   private catalogAdapter!: QoderCloudModelCatalogAdapter
   readonly workspaceCoordinators: CloudWorkspaceCoordinatorRegistry
   private readonly vfsWriteBackBarrierMs?: number
+  private readonly sandboxDirCacheTtlMs?: number
   private readonly enableWorkspaceWatch?: boolean
 
   constructor(
@@ -488,6 +493,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       transport?: QoderCloudAgentsTransport
       workspaceSyncStateDir?: string
       vfsWriteBackBarrierMs?: number
+      sandboxDirCacheTtlMs?: number
       enableWorkspaceWatch?: boolean
     },
   ) {
@@ -496,11 +502,13 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       transport,
       workspaceSyncStateDir,
       vfsWriteBackBarrierMs,
+      sandboxDirCacheTtlMs,
       enableWorkspaceWatch,
       ...rest
     } = config
     this.injectedTransport = transport
     this.vfsWriteBackBarrierMs = vfsWriteBackBarrierMs
+    this.sandboxDirCacheTtlMs = sandboxDirCacheTtlMs
     this.enableWorkspaceWatch = enableWorkspaceWatch
     this.workspaceCoordinators = new CloudWorkspaceCoordinatorRegistry({
       ...(workspaceSyncStateDir ? { stateDir: workspaceSyncStateDir } : {}),
@@ -867,6 +875,9 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
         ...(this.vfsWriteBackBarrierMs === undefined
           ? {}
           : { vfsWriteBackBarrierMs: this.vfsWriteBackBarrierMs }),
+        ...(this.sandboxDirCacheTtlMs === undefined
+          ? {}
+          : { sandboxDirCacheTtlMs: this.sandboxDirCacheTtlMs }),
         ...(this.enableWorkspaceWatch === undefined
           ? {}
           : { enableWorkspaceWatch: this.enableWorkspaceWatch }),

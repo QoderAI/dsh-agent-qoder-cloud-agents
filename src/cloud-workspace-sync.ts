@@ -35,6 +35,7 @@ import {
 } from './agentic-storage.ts'
 import {
   CLOUD_WORKSPACE_MOUNT_DIR,
+  DEFAULT_SANDBOX_DIR_CACHE_TTL_MS,
   DEFAULT_VFS_WRITEBACK_BARRIER_MS,
 } from './constants.ts'
 import { normalizeSafeRelativePath, sha256Hex } from './handoff-workspace.ts'
@@ -64,6 +65,9 @@ const ALWAYS_EXCLUDED_DIRS = new Set([
   'coverage',
   '__pycache__',
   '.pytest_cache',
+  '.ruff_cache',
+  '.mypy_cache',
+  '.tox',
   '.venv',
   'venv',
 ])
@@ -389,7 +393,7 @@ export async function reconcileCloudWorkspace(
     stateStore,
     direction = 'bidirectional',
     maxSingleFileBytes = MAX_CLOUD_WORKSPACE_SINGLE_FILE_BYTES,
-    concurrency = 6,
+    concurrency = 16,
     bumpEpoch = false,
     signal,
   } = options
@@ -817,9 +821,15 @@ export interface CloudWorkspaceCoordinatorDeps {
     readonly cloudEnvironmentId: string
   }>
   readonly vfsWriteBackBarrierMs?: number
+  readonly sandboxDirCacheTtlMs?: number
   readonly enableWatch?: boolean
   readonly watchDebounceMs?: number
   readonly onSyncCompleted?: (summary: CloudWorkspaceSyncSummary) => void
+}
+
+interface WarmSessionCacheState {
+  lastTurnFinishedAtMs: number
+  seenMutationGen: number
 }
 
 /**
@@ -840,6 +850,8 @@ export class CloudWorkspaceCoordinator {
   private cachedBinding: CloudWorkspaceBindingInfo | undefined
   private provisioningBinding: Promise<CloudWorkspaceBindingInfo> | undefined
   private latestSummary: CloudWorkspaceSyncSummary | undefined
+  private mutationGen = 0
+  private readonly sessionCacheStates = new Map<string, WarmSessionCacheState>()
 
   constructor(private readonly deps: CloudWorkspaceCoordinatorDeps) {
     this.identity = deps.identity
@@ -870,14 +882,21 @@ export class CloudWorkspaceCoordinator {
 
   detachSession(sessionId: string): void {
     this.attachedSessions.delete(sessionId)
+    this.sessionCacheStates.delete(sessionId)
     if (this.attachedSessions.size === 0) {
       this.stopWatcher()
     }
   }
 
+  /** Reset warm-mount tracking for `sessionId` when its remote cloud sandbox is recreated. */
+  resetSessionMountState(sessionId: string): void {
+    this.sessionCacheStates.delete(sessionId)
+  }
+
   dispose(): void {
     this.stopWatcher()
     this.attachedSessions.clear()
+    this.sessionCacheStates.clear()
   }
 
   private startWatcher(cwd: string): void {
@@ -942,6 +961,7 @@ export class CloudWorkspaceCoordinator {
     direction: SyncDirection = 'bidirectional',
     signal?: AbortSignal,
     bumpEpoch = false,
+    originWriterSessionId?: string,
   ): Promise<CloudWorkspaceSyncSummary> {
     const prev = this.syncMutex
     const gate = Promise.withResolvers<void>()
@@ -964,6 +984,19 @@ export class CloudWorkspaceCoordinator {
         bumpEpoch,
         signal,
       })
+      const pushedToRemote = summary.uploaded.length > 0 || summary.deletedRemote.length > 0
+      const pulledFromRemote = summary.downloaded.length > 0 || summary.deletedLocal.length > 0
+      if (pushedToRemote || pulledFromRemote) {
+        this.mutationGen++
+        // If changes came strictly from `originWriterSessionId`'s own sandbox writes (no external local push),
+        // that session's own FUSE VFS cache already reflects them, whereas sibling sessions must revalidate.
+        if (originWriterSessionId && !pushedToRemote) {
+          const prevSt = this.sessionCacheStates.get(originWriterSessionId)
+          if (prevSt) {
+            prevSt.seenMutationGen = this.mutationGen
+          }
+        }
+      }
       this.latestSummary = summary
       this.deps.onSyncCompleted?.(summary)
       return summary
@@ -1035,21 +1068,45 @@ export class CloudWorkspaceCoordinator {
     try {
       const binding = await this.ensureBinding(signal)
       const preSync = await this.syncNow('bidirectional', signal, false)
+
+      // Warm-sandbox FUSE DirCacheTime coherence barrier:
+      // If this session already ran an earlier turn (< 31s ago) AND external mutations landed in OSS
+      // since that turn (via local edits, fs.watch, `/workspace sync`, or a sibling session),
+      // wait out the remaining `DirCacheTime` window so the warm FUSE mount revalidates `PROPFIND` + `ETag`.
+      const warmState = this.sessionCacheStates.get(sessionId)
+      const dirCacheTtlMs = this.deps.sandboxDirCacheTtlMs ?? DEFAULT_SANDBOX_DIR_CACHE_TTL_MS
+      if (warmState && warmState.lastTurnFinishedAtMs > 0 && warmState.seenMutationGen < this.mutationGen && dirCacheTtlMs > 0) {
+        const elapsedMs = Date.now() - warmState.lastTurnFinishedAtMs
+        const waitMs = dirCacheTtlMs - elapsedMs
+        if (waitMs > 0) {
+          await sleep(waitMs, undefined, { signal })
+        }
+      }
+
       try {
         const result = await runTurn(preSync, binding)
+        const turnFinishedAtMs = Date.now()
+        this.sessionCacheStates.set(sessionId, {
+          lastTurnFinishedAtMs: turnFinishedAtMs,
+          seenMutationGen: this.mutationGen,
+        })
         const barrierMs = this.deps.vfsWriteBackBarrierMs ?? DEFAULT_VFS_WRITEBACK_BARRIER_MS
         if (barrierMs > 0) {
           await sleep(barrierMs, undefined, { signal }).catch(() => {})
         }
         // Even if the user aborted mid-turn, still best-effort pull partial committed cloud writes!
-        postSync = await this.syncNow('bidirectional', undefined, true).catch(() => undefined)
+        postSync = await this.syncNow('bidirectional', undefined, true, sessionId).catch(() => undefined)
         return { result, preSync, ...(postSync ? { postSync } : {}) }
       } catch (turnError) {
+        this.sessionCacheStates.set(sessionId, {
+          lastTurnFinishedAtMs: Date.now(),
+          seenMutationGen: this.mutationGen,
+        })
         const barrierMs = this.deps.vfsWriteBackBarrierMs ?? DEFAULT_VFS_WRITEBACK_BARRIER_MS
         if (barrierMs > 0) {
           await sleep(Math.min(barrierMs, 500)).catch(() => {})
         }
-        await this.syncNow('bidirectional', undefined, true).catch(() => undefined)
+        await this.syncNow('bidirectional', undefined, true, sessionId).catch(() => undefined)
         throw turnError
       }
     } finally {

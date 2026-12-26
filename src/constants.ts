@@ -69,3 +69,10 @@ export const CLOUD_WORKSPACE_MOUNT_DIR = '/mnt/buckets/workspace' as const
 
 /** Wait window after a cloud workspace turn so rclone's 1s `VFSWriteBack` flushes to OSS Bucket Space. */
 export const DEFAULT_VFS_WRITEBACK_BARRIER_MS = 1_500
+
+/**
+ * Sandbox `CacheClassBucketsRW` uses `DirCacheTime: "30s"` (`mount_cache.go:24`).
+ * When external edits land in OSS within `< 31s` of a warm session's previous turn,
+ * wait the remaining TTL window so the warm FUSE mount revalidates `PROPFIND` + `ETag`.
+ */
+export const DEFAULT_SANDBOX_DIR_CACHE_TTL_MS = 31_000

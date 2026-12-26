@@ -113,6 +113,7 @@ export interface KernelAgentRuntimeDeps {
   readonly maxParallelToolCalls: () => number
   readonly workspaceCoordinators?: CloudWorkspaceCoordinatorRegistry
   readonly vfsWriteBackBarrierMs?: number
+  readonly sandboxDirCacheTtlMs?: number
   readonly enableWorkspaceWatch?: boolean
 }
 
@@ -319,6 +320,7 @@ export class QoderCloudAgent implements Agent {
     const registry = this.deps.workspaceCoordinators ?? new CloudWorkspaceCoordinatorRegistry()
     const coordinator = registry.getOrCreate(this.session.header.cwd, {
       vfsWriteBackBarrierMs: this.deps.vfsWriteBackBarrierMs,
+      sandboxDirCacheTtlMs: this.deps.sandboxDirCacheTtlMs,
       enableWatch: this.deps.enableWorkspaceWatch,
       resolveStorage: async sig => {
         const client = await this.deps.resolveClient(sig)
@@ -1518,14 +1520,26 @@ export class QoderCloudAgent implements Agent {
       this.syncedAgentFingerprint = undefined
     }
     if (this.remoteSessionId && client !== this.boundClient) {
-      await client.verifyBinding?.(
-        this.remoteSessionId,
-        String(this.id),
-        signal,
-        cloudSandbox ? 'cloud' : 'self_hosted',
-      )
-      // On resume, re-apply and validate the preset's tool policy before sending any input.
-      this.syncedAgentFingerprint = undefined
+      try {
+        await client.verifyBinding?.(
+          this.remoteSessionId,
+          String(this.id),
+          signal,
+          cloudSandbox ? 'cloud' : 'self_hosted',
+        )
+        // On resume, re-apply and validate the preset's tool policy before sending any input.
+        this.syncedAgentFingerprint = undefined
+      } catch (verifyErr) {
+        signal.throwIfAborted()
+        // In Stage 3 `cloud-workspace` mode, all project files live persistently in Agentic Storage
+        // (`/mnt/buckets/workspace`) and conversation history lives locally in DSH; if an old remote
+        // cloud session expired or was archived, transparently bind a fresh cloud workspace session.
+        if (!cloudWorkspaceCtx) throw verifyErr
+        this.remoteSessionId = undefined
+        this.lastEventId = undefined
+        this.syncedAgentFingerprint = undefined
+        this.workspaceCoordinator?.resetSessionMountState(String(this.id))
+      }
     }
     if (!cloudSandbox && this.remoteSessionId && this.pendingForkPreamble) {
       // A binding can outlive both a failed setup and a lost first-send response.
