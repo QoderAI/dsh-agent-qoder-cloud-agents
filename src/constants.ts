@@ -48,3 +48,24 @@ export const BUILTIN_AGENT_TOOLSET_TYPE = 'agent_toolset_20260401' as const
 
 /** Consecutive SSE reconnect attempts tolerated within a single model step. */
 export const MAX_STREAM_RECONNECTS = 5
+
+/** Preset ID for Stage 3 Cloud-Primary Synchronized Workspace mode. */
+export const CLOUD_WORKSPACE_PRESET_ID = 'qoder-cloud-workspace' as const
+
+/** Canonical `x-qoder-beta` opt-in header for Qoder Cloud Agents Agentic Storage & bucket mounts. */
+export const AGENTIC_STORAGE_BETA_HEADER = 'extensions-agentic-storage-2026-11-23' as const
+
+/** Storage bucket provider identifier for platform-managed Agentic Storage spaces. */
+export const AGENTIC_STORAGE_BUCKET_PROVIDER = 'qoder-agentic-storage' as const
+
+/** Default per-user Agentic Storage pool name shared across `M` isolated workspace prefixes. */
+export const DEFAULT_AGENTIC_STORAGE_POOL_NAME = 'dsh-workspaces' as const
+
+/** Bucket mount name inside cloud workspace environments (`/mnt/buckets/workspace`). */
+export const CLOUD_WORKSPACE_BUCKET_MOUNT_NAME = 'workspace' as const
+
+/** Persistent project working directory mounted inside every cloud workspace sandbox. */
+export const CLOUD_WORKSPACE_MOUNT_DIR = '/mnt/buckets/workspace' as const
+
+/** Wait window after a cloud workspace turn so rclone's 1s `VFSWriteBack` flushes to OSS Bucket Space. */
+export const DEFAULT_VFS_WRITEBACK_BARRIER_MS = 1_500

@@ -143,6 +143,29 @@
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
 
+    # Stage 3 Cloud-Primary Synchronized Workspace preset:
+    # mounts Qoder Cloud Agents Agentic Storage at `/mnt/buckets/workspace` per workspace prefix,
+    # shares saved files across multiple sessions in the same workspace with serialized turn writes,
+    # and keeps the local directory synchronized bidirectionally without spinning up sandboxes.
+    - id: preset-qoder-cloud-workspace
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: qoder-cloud-workspace
+        name: Qoder 云同步工作区
+        description: 云端主工作区（Agentic Storage /mnt/buckets/workspace）+ 本机双向增量同步。多工作区隔离，同工作区多会话共享文件，合盖继续执行、开盖免沙箱自动同步。
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are a coding agent powered by Qoder Cloud Agents ({{model}}) operating inside a persistent,
+                bidirectionally synchronized Cloud Workspace mounted at /mnt/buckets/workspace.
+              complete: true
+              includeRuntimeContext: false
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+
     # The session enables Qoder's native web tools. Do not mount local tool-web here.
     - id: preset-qoder-chat
       name: '@deepseek-ai/dsh-agent-preset'
@@ -150,7 +173,7 @@
         id: qoder-chat
         name: Qoder Chat
         description: 日常对话、写作与联网问答。仅可搜索和读取网页，无法访问本机文件或执行命令。
-        order: 1
+        order: 2
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'

@@ -55,11 +55,25 @@ import { ToolBatchExecutionError } from '@deepseek-ai/dsh-tools'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ManagedAgentsEventParamsUnion } from 'qoder-cloud-agents-sdk/managed'
-import { DEFAULT_MODEL_ID, QODER_CLOUD_AGENTS_PROVIDER } from './constants.ts'
+import {
+  CLOUD_WORKSPACE_MOUNT_DIR,
+  DEFAULT_MODEL_ID,
+  QODER_CLOUD_AGENTS_PROVIDER,
+} from './constants.ts'
 import { QoderCloudAgentsError, sendWithStream, type QoderCloudAgentsTransport } from './client.ts'
 import { KernelAssistantStreamAttempt } from './assistant-stream.ts'
+import {
+  CloudWorkspaceCoordinator,
+  CloudWorkspaceCoordinatorRegistry,
+  deriveCloudWorkspaceIdentity,
+  type CloudWorkspaceBindingInfo,
+  type CloudWorkspaceIdentity,
+  type CloudWorkspaceSyncSummary,
+  type SyncDirection,
+} from './cloud-workspace-sync.ts'
 import { recordCredits } from './credits.ts'
 import { HandoffTracker, type HandoffExecutionMode, type HandoffStateRecord } from './handoff-state.ts'
+import { isCloudWorkspacePreset } from './preset-routing.ts'
 import {
   CLOUD_BUNDLE_MOUNT_PATH,
   CLOUD_DELTA_OUTPUT_PATH,
@@ -97,6 +111,9 @@ export interface KernelAgentRuntimeDeps {
   readonly resolveClient: (signal?: AbortSignal) => Promise<QoderCloudAgentsTransport>
   readonly reconcileModel?: (selection: Readonly<ModelSelection>, signal?: AbortSignal) => Promise<ModelSelection>
   readonly maxParallelToolCalls: () => number
+  readonly workspaceCoordinators?: CloudWorkspaceCoordinatorRegistry
+  readonly vfsWriteBackBarrierMs?: number
+  readonly enableWorkspaceWatch?: boolean
 }
 
 type Phase =
@@ -176,6 +193,36 @@ export interface HandoffToLocalOutcome {
   readonly cloudSummaryText: string
 }
 
+export interface CloudWorkspaceSyncOutcome {
+  readonly sync: CloudWorkspaceSyncSummary
+  readonly progress?: HandoffSyncOutcome
+}
+
+export interface CloudWorkspaceStatusView {
+  readonly preset: string | undefined
+  readonly identity: CloudWorkspaceIdentity
+  readonly storageId?: string
+  readonly cloudEnvironmentId?: string
+  readonly remoteSessionId?: string
+  readonly fileCount?: number
+  readonly syncEpoch?: number
+  readonly conflictCount?: number
+  readonly attachedSessionCount: number
+  readonly activeLeaseSessionId?: string
+  readonly queuedTurnCount: number
+}
+
+function buildCloudWorkspaceSystemPrompt(identity: CloudWorkspaceIdentity): string {
+  return [
+    `You are a coding agent powered by Qoder Cloud Agents operating inside a persistent, synchronized Cloud Workspace ("${identity.workspaceName}", key "${identity.workspaceKey}").`,
+    `CRITICAL WORKING DIRECTORY & MOUNT INVARIANTS:`,
+    `1. Your persistent project directory is mounted at \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (backed by Qoder Cloud Agents Agentic Storage prefix \`${identity.storagePrefix}\`).`,
+    `2. Multiple sessions in this workspace share \`${CLOUD_WORKSPACE_MOUNT_DIR}\`, and all changes inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\` automatically synchronize bidirectionally with the user's local project directory${identity.canonicalCwd ? ` (\`${identity.canonicalCwd}\`)` : ''}.`,
+    `3. Execute EVERY file read, creation, edit, search, git operation, build, and test inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (always \`cd ${CLOUD_WORKSPACE_MOUNT_DIR}\` in Bash commands and pass paths under \`${CLOUD_WORKSPACE_MOUNT_DIR}/...\` to file tools). NEVER write project files to ephemeral container paths such as \`/workspace\` or \`/tmp\` unless explicitly creating disposable scratch files.`,
+    `4. FAIL-CLOSED MOUNT CHECK: Before writing any file, confirm \`${CLOUD_WORKSPACE_MOUNT_DIR}\` exists and is accessible. If \`${CLOUD_WORKSPACE_MOUNT_DIR}\` is missing or unmounted, STOP immediately and report a workspace mount failure rather than writing to temporary container storage.`,
+  ].join('\n')
+}
+
 function summarizeRecentConversation(messages: readonly Message[], maxChars = 10_000): string {
   const entries: string[] = []
   for (const msg of messages) {
@@ -221,6 +268,7 @@ export class QoderCloudAgent implements Agent {
   private syncedAgentFingerprint: string | undefined
   private pendingForkPreamble: readonly ContentBlock[] | undefined
   private pendingToolResultsToFlush: PendingToolResult[] = []
+  private workspaceCoordinator: CloudWorkspaceCoordinator | undefined
 
   constructor(
     private readonly loopCtx: Context,
@@ -244,6 +292,9 @@ export class QoderCloudAgent implements Agent {
         if (this.lifetimeSignal.aborted) return
         try {
           this.model.sync()
+          if (isCloudWorkspacePreset(this.model.preset)) {
+            this.ensureWorkspaceCoordinator()
+          }
         } catch (error) {
           this.ctx.logger.warn('Failed to synchronize the preset model: %o', error)
         }
@@ -255,6 +306,96 @@ export class QoderCloudAgent implements Agent {
     // Check for undelivered results even on native resume, without reopening a cloud session.
     this.delivery = new RemoteDelivery(session, this.deps.flush)
     this.handoff = new HandoffTracker(session, this.deps.flush)
+    if (isCloudWorkspacePreset(this.model.preset) || this.handoff.mode === 'cloud-workspace') {
+      this.ensureWorkspaceCoordinator()
+    }
+    this.scope.ctx.effect(() => () => {
+      this.workspaceCoordinator?.detachSession(String(this.id))
+    }, 'qoderCloudAgent.workspaceCoordinator()')
+  }
+
+  private ensureWorkspaceCoordinator(): CloudWorkspaceCoordinator {
+    if (this.workspaceCoordinator !== undefined) return this.workspaceCoordinator
+    const registry = this.deps.workspaceCoordinators ?? new CloudWorkspaceCoordinatorRegistry()
+    const coordinator = registry.getOrCreate(this.session.header.cwd, {
+      vfsWriteBackBarrierMs: this.deps.vfsWriteBackBarrierMs,
+      enableWatch: this.deps.enableWorkspaceWatch,
+      resolveStorage: async sig => {
+        const client = await this.deps.resolveClient(sig)
+        if (!client.agenticStorage || !client.ensureCloudWorkspaceEnvironment) {
+          throw new Error('当前 Qoder Cloud Agents 客户端传输层未启用 Agentic Storage 云同步工作区支持。')
+        }
+        const identity = deriveCloudWorkspaceIdentity(this.session.header.cwd)
+        const envInfo = await client.ensureCloudWorkspaceEnvironment(
+          {
+            workspaceKey: identity.workspaceKey,
+            environmentName: identity.environmentName,
+            prefix: identity.storagePrefix,
+          },
+          sig,
+        )
+        return {
+          storage: client.agenticStorage,
+          storageId: envInfo.storageId,
+          cloudEnvironmentId: envInfo.environmentId,
+        }
+      },
+    })
+    coordinator.attachSession(String(this.id))
+    this.workspaceCoordinator = coordinator
+    return coordinator
+  }
+
+  getCloudWorkspaceStatus(): CloudWorkspaceStatusView {
+    const identity = deriveCloudWorkspaceIdentity(this.session.header.cwd)
+    const coord = this.workspaceCoordinator
+    const state = this.handoff.state
+    const summary = coord?.lastSyncSummary
+    return {
+      preset: this.model.preset,
+      identity,
+      storageId: state?.storageId ?? summary?.storageId,
+      cloudEnvironmentId: state?.cloudEnvironmentId,
+      remoteSessionId: this.currentRemoteSessionId,
+      fileCount: state?.fileCount ?? summary?.totalTrackedFiles,
+      syncEpoch: state?.syncEpoch ?? summary?.epoch,
+      conflictCount:
+        state?.conflictCount ??
+        (summary ? summary.conflicts.length + summary.unresolvedConflicts.length : undefined),
+      attachedSessionCount: coord?.attachedSessionCount ?? (isCloudWorkspacePreset(this.model.preset) ? 1 : 0),
+      activeLeaseSessionId: coord?.activeLeaseSessionId,
+      queuedTurnCount: coord?.queuedTurnCount ?? 0,
+    }
+  }
+
+  async syncCloudWorkspace(
+    direction: SyncDirection = 'bidirectional',
+    signal: AbortSignal,
+  ): Promise<CloudWorkspaceSyncOutcome> {
+    const coordinator = this.ensureWorkspaceCoordinator()
+    let progress: HandoffSyncOutcome | undefined
+    if ((this.handoff.isCloudWorkspaceMode || this.handoff.isCloudMode) && this.handoff.state?.remoteSessionId) {
+      progress = await this.syncCloudProgress(signal)
+    }
+    const binding = await coordinator.ensureBinding(signal)
+    const sync = await coordinator.syncNow(direction, signal, false)
+    if (isCloudWorkspacePreset(this.model.preset) || this.handoff.mode === 'cloud-workspace') {
+      await this.handoff.save({
+        mode: 'cloud-workspace',
+        ...(this.remoteSessionId ? { remoteSessionId: this.remoteSessionId } : {}),
+        cloudEnvironmentId: binding.cloudEnvironmentId,
+        cloudWorkspaceDir: CLOUD_WORKSPACE_MOUNT_DIR,
+        workspaceName: binding.identity.workspaceName,
+        workspaceKey: binding.identity.workspaceKey,
+        storageId: binding.storageId,
+        storagePrefix: binding.identity.storagePrefix,
+        syncEpoch: sync.epoch,
+        conflictCount: sync.conflicts.length + sync.unresolvedConflicts.length,
+        fileCount: sync.totalTrackedFiles,
+        ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+      })
+    }
+    return { sync, ...(progress ? { progress } : {}) }
   }
 
   /** Old stock sessions may contain Qoder records. Only reopen them for Qoder presets. */
@@ -263,7 +404,10 @@ export class QoderCloudAgent implements Agent {
       this.remoteSessionId = this.handoff.state.remoteSessionId
       this.lastEventId = this.handoff.state.lastEventId
       this.syncedAgentFingerprint = undefined
-      this.pendingToolResultsToFlush = this.handoff.isCloudMode ? [] : this.delivery.recover(this.remoteSessionId)
+      this.pendingToolResultsToFlush =
+        this.handoff.isCloudMode || this.handoff.isCloudWorkspaceMode
+          ? []
+          : this.delivery.recover(this.remoteSessionId)
       return
     }
     const { session } = this
@@ -420,8 +564,8 @@ export class QoderCloudAgent implements Agent {
    * was asleep/disconnected or interacted with from the Qoder Web Console.
    */
   async syncCloudProgress(signal: AbortSignal): Promise<HandoffSyncOutcome> {
-    if (!this.handoff.isCloudMode || !this.handoff.state?.remoteSessionId) {
-      throw new Error('当前会话未处于云端沙箱托管模式，无需同步云端进度。')
+    if ((!this.handoff.isCloudMode && !this.handoff.isCloudWorkspaceMode) || !this.handoff.state?.remoteSessionId) {
+      throw new Error('当前会话未处于云端托管或云同步工作区模式，无需同步云端对话进度。')
     }
     const remoteId = this.handoff.state.remoteSessionId
     const client = await this.deps.resolveClient(signal)
@@ -952,7 +1096,71 @@ export class QoderCloudAgent implements Agent {
     signal.throwIfAborted()
 
     const { assembly, webOnly } = decision
-    const cloudSandbox = !webOnly && this.handoff.isCloudMode
+    const cloudWorkspace = !webOnly && isCloudWorkspacePreset(this.phase.preset)
+    if (cloudWorkspace) {
+      const coordinator = this.ensureWorkspaceCoordinator()
+      const leased = await coordinator.withTurnWriteLease(String(this.id), signal, (preSync, binding) =>
+        this.executeStepBody(decision, true, { preSync, binding }, turn, step, signal),
+      )
+      if (leased.postSync) {
+        await this.handoff.save({
+          mode: 'cloud-workspace',
+          ...(this.remoteSessionId ? { remoteSessionId: this.remoteSessionId } : {}),
+          cloudEnvironmentId: this.handoff.state?.cloudEnvironmentId,
+          cloudWorkspaceDir: CLOUD_WORKSPACE_MOUNT_DIR,
+          workspaceName: coordinator.identity.workspaceName,
+          workspaceKey: coordinator.identity.workspaceKey,
+          storageId: leased.postSync.storageId,
+          storagePrefix: leased.postSync.prefix,
+          syncEpoch: leased.postSync.epoch,
+          conflictCount: leased.postSync.conflicts.length + leased.postSync.unresolvedConflicts.length,
+          fileCount: leased.postSync.totalTrackedFiles,
+          ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+        })
+      }
+      return leased.result
+    }
+
+    // If the user switched from qoder-cloud-workspace back to qoder-local, synchronize & unbind cloud session cleanly.
+    if (!webOnly && this.handoff.mode === 'cloud-workspace') {
+      const coordinator = this.ensureWorkspaceCoordinator()
+      const pulled = await coordinator.syncNow('bidirectional', signal, false).catch(() => undefined)
+      const bridge = summarizeRecentConversation(this.session.deriveMessages(), 8_000)
+      this.remoteSessionId = undefined
+      this.boundClient = undefined
+      this.lastEventId = undefined
+      this.syncedAgentFingerprint = undefined
+      this.pendingToolResultsToFlush = []
+      await this.handoff.save({
+        mode: 'local',
+        ...(pulled ? { fileCount: pulled.totalTrackedFiles, syncEpoch: pulled.epoch } : {}),
+        ...(bridge
+          ? {
+              pendingContextBridge: [
+                '<cloud-workspace-to-local>',
+                `Switched from Qoder Cloud Synchronized Workspace (\`${CLOUD_WORKSPACE_MOUNT_DIR}\`) to local host execution.`,
+                bridge,
+                '</cloud-workspace-to-local>',
+              ].join('\n'),
+            }
+          : {}),
+      })
+    }
+
+    return this.executeStepBody(decision, !webOnly && this.handoff.isCloudMode, undefined, turn, step, signal)
+  }
+
+  private async executeStepBody(
+    decision: Extract<PreparedStep, { kind: 'enter' }>,
+    cloudSandbox: boolean,
+    cloudWorkspaceCtx:
+      | { readonly preSync: CloudWorkspaceSyncSummary; readonly binding: CloudWorkspaceBindingInfo }
+      | undefined,
+    turn: number,
+    step: number,
+    signal: AbortSignal,
+  ): Promise<StepEndReason | null> {
+    const { assembly, webOnly } = decision
     // A plugin may contribute schemas directly, outside the DSH tool registry.
     const tools = webOnly || cloudSandbox ? [] : assembly.tools
     let firstAttempt = true
@@ -1002,7 +1210,16 @@ export class QoderCloudAgent implements Agent {
 
       const header = this.recordRequestEnvelope(config, preparedCall, tools, { turn, step }, startsRequestSeries, signal)
       const cloud = config.provider === QODER_CLOUD_AGENTS_PROVIDER
-        ? await this.openCloudStep(preparedCall, renderPrompt(assembly), tools, webOnly, cloudSandbox, admittedStepMessages, signal)
+        ? await this.openCloudStep(
+            preparedCall,
+            renderPrompt(assembly),
+            tools,
+            webOnly,
+            cloudSandbox,
+            admittedStepMessages,
+            signal,
+            cloudWorkspaceCtx,
+          )
         : undefined
       if (cloud === null) return { kind: 'completed' }
 
@@ -1110,7 +1327,9 @@ export class QoderCloudAgent implements Agent {
             () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
           )
           if (finish.kind === 'aborted') {
-            this.phase.abort.abort({ kind: 'hook', reason: 'Model request cancelled' })
+            if (this.phase.kind === 'running') {
+              this.phase.abort.abort({ kind: 'hook', reason: 'Model request cancelled' })
+            }
             signal.throwIfAborted()
           }
           const action = await this.dispatch.waterfall(
@@ -1233,18 +1452,24 @@ export class QoderCloudAgent implements Agent {
     cloudSandbox: boolean,
     messages: readonly UserMessage[],
     signal: AbortSignal,
+    cloudWorkspaceCtx?: {
+      readonly preSync: CloudWorkspaceSyncSummary
+      readonly binding: CloudWorkspaceBindingInfo
+    },
   ) {
     const { config } = prepared
     const customTools = cloudSandbox ? [] : toCustomTools(tools)
-    const fingerprint = cloudSandbox
-      ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
-      : fingerprintSessionAgentState({
-          model: config.model,
-          ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: String(config.reasoningEffort) }),
-          systemPrompt,
-          customTools,
-          webOnly,
-        })
+    const fingerprint = cloudWorkspaceCtx
+      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}`
+      : cloudSandbox
+        ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
+        : fingerprintSessionAgentState({
+            model: config.model,
+            ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: String(config.reasoningEffort) }),
+            systemPrompt,
+            customTools,
+            webOnly,
+          })
     const client = await this.deps.resolveClient(signal)
     const newContent = () => new ManagedContent(this.ctx, client, signal, {
       vision: prepared.inputModalities?.includes('image') === true,
@@ -1252,7 +1477,17 @@ export class QoderCloudAgent implements Agent {
       checkPreset: () => this.assertTurnPreset(),
     })
     const subscription = await this.dispatchToRemoteSession(
-      client, config, systemPrompt, customTools, webOnly, cloudSandbox, fingerprint, messages, newContent(), signal,
+      client,
+      config,
+      systemPrompt,
+      customTools,
+      webOnly,
+      cloudSandbox,
+      fingerprint,
+      messages,
+      newContent(),
+      signal,
+      cloudWorkspaceCtx,
     )
     if (subscription === null) return null
     return { client, subscription, newContent }
@@ -1269,8 +1504,19 @@ export class QoderCloudAgent implements Agent {
     admittedStepMessages: readonly UserMessage[],
     content: ManagedContent,
     signal: AbortSignal,
+    cloudWorkspaceCtx?: {
+      readonly preSync: CloudWorkspaceSyncSummary
+      readonly binding: CloudWorkspaceBindingInfo
+    },
   ) {
     const model = { id: config.model, ...(config.reasoningEffort ? { effort: String(config.reasoningEffort) } : {}) }
+    if (cloudWorkspaceCtx && this.handoff.mode !== 'cloud-workspace') {
+      // Transitioning from local/uninitialized session into Stage 3 cloud-workspace mode.
+      this.remoteSessionId = undefined
+      this.boundClient = undefined
+      this.lastEventId = undefined
+      this.syncedAgentFingerprint = undefined
+    }
     if (this.remoteSessionId && client !== this.boundClient) {
       await client.verifyBinding?.(
         this.remoteSessionId,
@@ -1292,7 +1538,70 @@ export class QoderCloudAgent implements Agent {
       }
     }
     this.assertTurnPreset()
-    if (cloudSandbox) {
+    if (cloudWorkspaceCtx) {
+      const { binding, preSync } = cloudWorkspaceCtx
+      if (!this.remoteSessionId) {
+        if (!client.createCloudWorkspaceSession) {
+          throw new Error('当前 Qoder Cloud Agents 客户端传输层未实现 createCloudWorkspaceSession。')
+        }
+        const priorTranscript = summarizeRecentConversation(
+          this.session.deriveMessages().slice(0, -Math.max(admittedStepMessages.length, 1)),
+        )
+        const wsPrompt = buildCloudWorkspaceSystemPrompt(binding.identity)
+        const created = await client.createCloudWorkspaceSession(
+          {
+            model: model.id,
+            reasoningEffort: model.effort,
+            systemPrompt: wsPrompt,
+            workspaceKey: binding.identity.workspaceKey,
+            environmentName: binding.identity.environmentName,
+            prefix: binding.identity.storagePrefix,
+            storageId: binding.storageId,
+            cloudEnvironmentId: binding.cloudEnvironmentId,
+            title: `DSH Cloud Workspace · ${binding.identity.workspaceName}`,
+            metadata: {
+              dsh_session_id: String(this.id),
+              workspace_name: binding.identity.workspaceName,
+            },
+            onCreated: async (id, envId, stgId) => {
+              this.remoteSessionId = id
+              await this.handoff.save({
+                mode: 'cloud-workspace',
+                remoteSessionId: id,
+                cloudEnvironmentId: envId,
+                cloudWorkspaceDir: CLOUD_WORKSPACE_MOUNT_DIR,
+                workspaceName: binding.identity.workspaceName,
+                workspaceKey: binding.identity.workspaceKey,
+                storageId: stgId,
+                storagePrefix: binding.identity.storagePrefix,
+                syncEpoch: preSync.epoch,
+                conflictCount: preSync.conflicts.length + preSync.unresolvedConflicts.length,
+                fileCount: preSync.totalTrackedFiles,
+                ...(priorTranscript
+                  ? {
+                      pendingBootstrapPrompt: [
+                        '<cloud-workspace-context>',
+                        `Persistent workspace "${binding.identity.workspaceName}" is mounted at \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (${preSync.totalTrackedFiles} synchronized files).`,
+                        'Prior conversation history in this session:',
+                        priorTranscript,
+                        '</cloud-workspace-context>',
+                      ].join('\n'),
+                    }
+                  : {}),
+              })
+            },
+          },
+          signal,
+        )
+        this.remoteSessionId = created.id
+        this.syncedAgentFingerprint = desiredFingerprint
+      } else if (this.syncedAgentFingerprint !== desiredFingerprint && client.updateCloudSandboxSessionAgent) {
+        await client.updateCloudSandboxSessionAgent(this.remoteSessionId, { model }, signal)
+        this.syncedAgentFingerprint = desiredFingerprint
+      } else {
+        this.syncedAgentFingerprint = desiredFingerprint
+      }
+    } else if (cloudSandbox) {
       if (!this.remoteSessionId) {
         throw new Error('Cloud sandbox session binding is missing. Run `/handoff local` to reset.')
       }

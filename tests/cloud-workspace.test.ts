@@ -1,0 +1,732 @@
+import { mkdtempSync } from 'node:fs'
+import { lstat, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import SystemPromptService from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import ToolsService from '@deepseek-ai/dsh-tools'
+import type { ManagedAgentsSession } from 'qoder-cloud-agents-sdk/managed'
+import QoderCloudAgentLoop, {
+  AGENTIC_STORAGE_BETA_HEADER,
+  CLOUD_CONFLICT_SUFFIX,
+  CLOUD_WORKSPACE_MOUNT_DIR,
+  CLOUD_WORKSPACE_PRESET_ID,
+  QoderAgenticStorageHttpClient,
+  WorkspaceSyncStateStore,
+  deriveCloudWorkspaceIdentity,
+  executeWorkspaceCommand,
+  normalizeETag,
+  reconcileCloudWorkspace,
+  type AgenticStorageClient,
+  type AgenticStorageDirectoryPage,
+  type AgenticStorageEntry,
+  type AgenticStorageRemoteFile,
+  type AgenticStorageSpace,
+  type QoderCloudAgent,
+  type QoderCloudAgentsTransport,
+  type SessionEvent,
+} from '../src/index.ts'
+import { sha256Hex } from '../src/handoff-workspace.ts'
+
+/** Deterministic in-memory OSS Agentic Bucket Space emulator for unit & integration tests. */
+class InMemoryAgenticStorage implements AgenticStorageClient {
+  readonly objects = new Map<string, { bytes: Uint8Array; etag: string; lastModified: string }>()
+  private etagCounter = 0
+  ensurePoolCalls = 0
+
+  constructor(readonly storageId = 'stg_shared_user_pool') {}
+
+  putDirect(storagePath: string, content: string | Uint8Array): string {
+    const clean = storagePath.replace(/^\/+|\/+$/g, '')
+    const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content)
+    const etag = `ETAG_${++this.etagCounter}_${sha256Hex(bytes).slice(0, 12)}`
+    this.objects.set(clean, { bytes, etag, lastModified: new Date().toISOString() })
+    return etag
+  }
+
+  readTextDirect(storagePath: string): string | undefined {
+    const hit = this.objects.get(storagePath.replace(/^\/+|\/+$/g, ''))
+    return hit ? new TextDecoder().decode(hit.bytes) : undefined
+  }
+
+  async ensureWorkspaceStoragePool(): Promise<AgenticStorageSpace> {
+    this.ensurePoolCalls++
+    return {
+      id: this.storageId,
+      name: 'dsh-workspaces',
+      region: 'ap-southeast-1',
+      kind: 'bucket',
+      quotaBytes: 100 * 1024 * 1024 * 1024,
+      usedBytes: 0,
+    }
+  }
+
+  async listDirectory(storageId: string, dirPath: string): Promise<AgenticStorageDirectoryPage> {
+    expect(storageId).toBe(this.storageId)
+    const cleanDir = dirPath.replace(/^\/+|\/+$/g, '')
+    const prefix = cleanDir ? `${cleanDir}/` : ''
+    const childDirs = new Set<string>()
+    const entries: AgenticStorageEntry[] = []
+
+    for (const [key, obj] of this.objects) {
+      if (!key.startsWith(prefix)) continue
+      const rest = key.slice(prefix.length)
+      if (!rest) continue
+      const slash = rest.indexOf('/')
+      if (slash >= 0) {
+        const dirName = rest.slice(0, slash)
+        const fullChildDir = `${prefix}${dirName}`
+        if (!childDirs.has(fullChildDir)) {
+          childDirs.add(fullChildDir)
+          entries.push({ path: fullChildDir, name: dirName, type: 'directory' })
+        }
+      } else {
+        entries.push({
+          path: key,
+          name: rest,
+          type: 'file',
+          size: obj.bytes.byteLength,
+          etag: obj.etag,
+          lastModified: obj.lastModified,
+        })
+      }
+    }
+    entries.sort((a, b) => a.path.localeCompare(b.path))
+    return { data: entries }
+  }
+
+  async listTreeRecursive(
+    storageId: string,
+    rootPrefix: string,
+    signal?: AbortSignal,
+  ): Promise<Map<string, AgenticStorageRemoteFile>> {
+    expect(storageId).toBe(this.storageId)
+    signal?.throwIfAborted()
+    const cleanRoot = rootPrefix.replace(/^\/+|\/+$/g, '')
+    const prefix = cleanRoot ? `${cleanRoot}/` : ''
+    const out = new Map<string, AgenticStorageRemoteFile>()
+    for (const [key, obj] of this.objects) {
+      if (!key.startsWith(prefix)) continue
+      const relPath = key.slice(prefix.length)
+      if (!relPath || relPath.endsWith('/')) continue
+      out.set(relPath, {
+        relPath,
+        storagePath: key,
+        size: obj.bytes.byteLength,
+        etag: obj.etag,
+        lastModified: obj.lastModified,
+      })
+    }
+    return out
+  }
+
+  async uploadFile(
+    storageId: string,
+    storagePath: string,
+    data: Uint8Array,
+    _contentType?: string,
+    signal?: AbortSignal,
+  ): Promise<AgenticStorageEntry> {
+    expect(storageId).toBe(this.storageId)
+    signal?.throwIfAborted()
+    const clean = storagePath.replace(/^\/+|\/+$/g, '')
+    const etag = this.putDirect(clean, data)
+    return {
+      path: clean,
+      name: clean.split('/').at(-1)!,
+      type: 'file',
+      size: data.byteLength,
+      etag,
+      lastModified: new Date().toISOString(),
+    }
+  }
+
+  async downloadFile(
+    storageId: string,
+    storagePath: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly bytes: Uint8Array; readonly etag?: string }> {
+    expect(storageId).toBe(this.storageId)
+    signal?.throwIfAborted()
+    const clean = storagePath.replace(/^\/+|\/+$/g, '')
+    const hit = this.objects.get(clean)
+    if (!hit) throw new Error(`404 not found: ${clean}`)
+    return { bytes: new Uint8Array(hit.bytes), etag: hit.etag }
+  }
+
+  async deleteFile(storageId: string, storagePath: string, signal?: AbortSignal): Promise<number> {
+    expect(storageId).toBe(this.storageId)
+    signal?.throwIfAborted()
+    const clean = storagePath.replace(/^\/+|\/+$/g, '')
+    return this.objects.delete(clean) ? 1 : 0
+  }
+}
+
+describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : N Sessions)', () => {
+  const tempDirs: string[] = []
+  const makeTempDir = (prefix: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), prefix))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  afterEach(async () => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!
+      await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  })
+
+  it('QoderAgenticStorageHttpClient auto-enables extension, provisions dsh-workspaces pool, and lists paginated trees', async () => {
+    let enabled = false
+    const calls: Array<{ method: string; url: string; beta: string | null }> = []
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = init?.method ?? 'GET'
+      const headers = new Headers(init?.headers)
+      calls.push({ method, url, beta: headers.get('x-qoder-beta') })
+
+      if (url.endsWith('/extensions/agentic_storage') && method === 'GET') {
+        return new Response(JSON.stringify({ id: 'agentic_storage', enabled, available: true }), { status: 200 })
+      }
+      if (url.endsWith('/extensions/agentic_storage') && method === 'POST') {
+        enabled = true
+        return new Response(JSON.stringify({ id: 'agentic_storage', enabled: true }), { status: 200 })
+      }
+      if (url.includes('/extensions/agentic_storage/storages?') && method === 'GET') {
+        return new Response(JSON.stringify({ data: [], has_more: false }), { status: 200 })
+      }
+      if (url.endsWith('/extensions/agentic_storage/storages') && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            id: 'stg_auto_1',
+            name: 'dsh-workspaces',
+            region: 'ap-southeast-1',
+            kind: 'bucket',
+            quota_bytes: 107374182400,
+          }),
+          { status: 201 },
+        )
+      }
+      if (url.includes('/directories/workspaces/ws-1?')) {
+        const parsed = new URL(url)
+        if (!parsed.searchParams.get('page_token')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ path: 'workspaces/ws-1/src', name: 'src', type: 'directory' }],
+              next_page_token: 'tok_2',
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            data: [{ path: 'workspaces/ws-1/README.md', name: 'README.md', type: 'file', size: 12, etag: '"ABC123"' }],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/directories/workspaces/ws-1/src?')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ path: 'workspaces/ws-1/src/index.ts', name: 'index.ts', type: 'file', size: 42, etag: '"DEF456"' }],
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const client = new QoderAgenticStorageHttpClient({
+      token: 'pt-test',
+      baseURL: 'https://api.qoder.com/api/v1/cloud',
+      fetch: fakeFetch,
+    })
+
+    const pool = await client.ensureWorkspaceStoragePool()
+    expect(pool.id).toBe('stg_auto_1')
+    expect(enabled).toBe(true)
+    expect(calls.every(c => c.beta === AGENTIC_STORAGE_BETA_HEADER)).toBe(true)
+
+    const tree = await client.listTreeRecursive(pool.id, 'workspaces/ws-1/')
+    expect([...tree.keys()].sort()).toEqual(['README.md', 'src/index.ts'])
+    expect(tree.get('README.md')?.etag).toBe(normalizeETag('"ABC123"'))
+    expect(tree.get('src/index.ts')?.etag).toBe('DEF456')
+  })
+
+  it('performs three-way ETag + SHA-256 bidirectional sync, fences secrets, and safeguards concurrent edits via *.qoder-cloud-conflict', async () => {
+    const wsDir = makeTempDir('dsh-stage3-sync-')
+    const stateDir = makeTempDir('dsh-stage3-state-')
+    const storage = new InMemoryAgenticStorage('stg_pool_test')
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+    const identity = deriveCloudWorkspaceIdentity(wsDir)
+
+    await mkdir(join(wsDir, 'src'), { recursive: true })
+    await writeFile(join(wsDir, 'src/app.ts'), 'export const version = 1\n', 'utf8')
+    await writeFile(join(wsDir, 'notes.md'), '# Initial notes\n', 'utf8')
+    // Secret files must NEVER be uploaded to cloud storage
+    await writeFile(join(wsDir, '.env'), 'SECRET_KEY=do-not-leak\n', 'utf8')
+    await writeFile(join(wsDir, '.env.local'), 'LOCAL_TOKEN=do-not-leak\n', 'utf8')
+
+    // Pass 1: Initial push to cloud
+    const pass1 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass1.uploaded).toEqual(['notes.md', 'src/app.ts'])
+    expect(storage.readTextDirect(`${identity.storagePrefix}.env`)).toBeUndefined()
+    expect(storage.readTextDirect(`${identity.storagePrefix}.env.local`)).toBeUndefined()
+    expect(storage.readTextDirect(`${identity.storagePrefix}src/app.ts`)).toBe('export const version = 1\n')
+
+    // Pass 2: Unchanged local & cloud -> zero transfers
+    const pass2 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass2.uploaded).toEqual([])
+    expect(pass2.downloaded).toEqual([])
+
+    // Pass 3: Cloud creates `report/summary.csv`, modifies `notes.md`, while local modifies `src/app.ts`
+    storage.putDirect(`${identity.storagePrefix}report/summary.csv`, 'metric,value\nlatency,12ms\n')
+    storage.putDirect(`${identity.storagePrefix}notes.md`, '# Updated in cloud while laptop lid closed\n')
+    await writeFile(join(wsDir, 'src/app.ts'), 'export const version = 2\n', 'utf8')
+
+    const pass3 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass3.uploaded).toEqual(['src/app.ts'])
+    expect(pass3.downloaded).toEqual(['notes.md', 'report/summary.csv'])
+    expect(await readFile(join(wsDir, 'notes.md'), 'utf8')).toBe('# Updated in cloud while laptop lid closed\n')
+    expect(await readFile(join(wsDir, 'report/summary.csv'), 'utf8')).toBe('metric,value\nlatency,12ms\n')
+    expect(storage.readTextDirect(`${identity.storagePrefix}src/app.ts`)).toBe('export const version = 2\n')
+
+    // Pass 4: Dual-side concurrent modification on `src/app.ts` -> protects local file & writes *.qoder-cloud-conflict
+    await writeFile(join(wsDir, 'src/app.ts'), 'export const version = "local-airplane-edit"\n', 'utf8')
+    storage.putDirect(`${identity.storagePrefix}src/app.ts`, 'export const version = "cloud-mobile-edit"\n')
+
+    const pass4 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass4.conflicts).toEqual(['src/app.ts'])
+    expect(await readFile(join(wsDir, 'src/app.ts'), 'utf8')).toBe('export const version = "local-airplane-edit"\n')
+    expect(await readFile(join(wsDir, `src/app.ts${CLOUD_CONFLICT_SUFFIX}`), 'utf8')).toBe(
+      'export const version = "cloud-mobile-edit"\n',
+    )
+
+    // While conflict copy still exists on disk, subsequent background sync holds off overwriting cloud
+    const pass4Hold = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass4Hold.unresolvedConflicts).toEqual(['src/app.ts'])
+    expect(storage.readTextDirect(`${identity.storagePrefix}src/app.ts`)).toBe(
+      'export const version = "cloud-mobile-edit"\n',
+    )
+
+    // User resolves conflict and removes `*.qoder-cloud-conflict` -> next sync cleanly uploads merged result!
+    await writeFile(join(wsDir, 'src/app.ts'), 'export const version = "merged-v3"\n', 'utf8')
+    await unlink(join(wsDir, `src/app.ts${CLOUD_CONFLICT_SUFFIX}`))
+    const pass5 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass5.uploaded).toEqual(['src/app.ts'])
+    expect(pass5.unresolvedConflicts).toEqual([])
+    expect(storage.readTextDirect(`${identity.storagePrefix}src/app.ts`)).toBe('export const version = "merged-v3"\n')
+
+    // Pass 6: Cloud deletes `report/summary.csv` -> local deletes it & prunes empty `report/` directory
+    storage.objects.delete(`${identity.storagePrefix}report/summary.csv`)
+    const pass6 = await reconcileCloudWorkspace({
+      identity,
+      storage,
+      storageId: storage.storageId,
+      stateStore,
+    })
+    expect(pass6.deletedLocal).toEqual(['report/summary.csv'])
+    await expect(lstat(join(wsDir, 'report'))).rejects.toThrow()
+  })
+
+  it('isolates M workspaces under 1 user storage pool while serializing N concurrent sessions in the same workspace and sharing /mnt/buckets/workspace files', async () => {
+    const storeDir = makeTempDir('dsh-stage3-jsonl-')
+    const syncStateDir = makeTempDir('dsh-stage3-sync-idx-')
+    const wsAlphaDir = makeTempDir('dsh-ws-alpha-')
+    const wsBetaDir = makeTempDir('dsh-ws-beta-')
+
+    // Both workspaces initially have a same-named `data.txt` with different contents
+    await writeFile(join(wsAlphaDir, 'data.txt'), 'ALPHA_RAW_DATA\n', 'utf8')
+    await writeFile(join(wsBetaDir, 'data.txt'), 'BETA_RAW_DATA\n', 'utf8')
+
+    const alphaIdentity = deriveCloudWorkspaceIdentity(wsAlphaDir)
+    const betaIdentity = deriveCloudWorkspaceIdentity(wsBetaDir)
+    expect(alphaIdentity.workspaceKey).not.toBe(betaIdentity.workspaceKey)
+
+    const sharedStorage = new InMemoryAgenticStorage('stg_user_shared_01')
+    const provisionedEnvs = new Map<string, { envId: string; prefix: string }>()
+    const remoteSessions = new Map<
+      string,
+      {
+        workspaceKey: string
+        prefix: string
+        systemPrompt: string
+        events: Array<SessionEvent & { id: string }>
+        status: 'idle' | 'running'
+      }
+    >()
+
+    let envSeq = 0
+    let sessSeq = 0
+    let evSeq = 0
+    const executionTimeline: string[] = []
+    let activeAlphaTurns = 0
+    let maxConcurrentAlphaTurns = 0
+    let betaRanWhileAlphaActive = false
+
+    const pushRemoteEvent = (sid: string, ev: Record<string, unknown>): string => {
+      const id = `evt_${++evSeq}`
+      const rec = { ...ev, id } as unknown as SessionEvent & { id: string }
+      remoteSessions.get(sid)!.events.push(rec)
+      return id
+    }
+
+    const transport: QoderCloudAgentsTransport = {
+      agenticStorage: sharedStorage,
+      async listModels() {
+        return [{ id: 'standard', display_name: 'Standard', is_enabled: true }]
+      },
+      async ensureCloudWorkspaceEnvironment(input) {
+        let hit = provisionedEnvs.get(input.workspaceKey)
+        if (!hit) {
+          hit = { envId: `env_ws_${++envSeq}`, prefix: input.prefix }
+          provisionedEnvs.set(input.workspaceKey, hit)
+        }
+        return { environmentId: hit.envId, storageId: sharedStorage.storageId }
+      },
+      async createKernelSession() {
+        throw new Error('qoder-cloud-workspace should not create self_hosted kernel sessions')
+      },
+      async updateKernelSessionAgent() {
+        throw new Error('qoder-cloud-workspace should not call updateKernelSessionAgent')
+      },
+      async createCloudWorkspaceSession(input) {
+        const envInfo = await this.ensureCloudWorkspaceEnvironment!({
+          workspaceKey: input.workspaceKey,
+          environmentName: input.environmentName,
+          prefix: input.prefix,
+          storageId: input.storageId,
+        })
+        const sid = `sess_cws_${++sessSeq}`
+        remoteSessions.set(sid, {
+          workspaceKey: input.workspaceKey,
+          prefix: input.prefix,
+          systemPrompt: input.systemPrompt,
+          events: [],
+          status: 'idle',
+        })
+        await input.onCreated?.(sid, envInfo.environmentId, envInfo.storageId)
+        return {
+          id: sid,
+          status: 'idle',
+          environment_id: envInfo.environmentId,
+          cloudEnvironmentId: envInfo.environmentId,
+          storageId: envInfo.storageId,
+          agent: { id: 'agt_base', model: { id: input.model }, system: input.systemPrompt, tools: [] },
+        } as unknown as ManagedAgentsSession & { cloudEnvironmentId: string; storageId: string }
+      },
+      async updateCloudSandboxSessionAgent(sid) {
+        const rec = remoteSessions.get(sid)!
+        return {
+          id: sid,
+          status: rec.status,
+          environment_id: 'env_ws',
+          agent: { id: 'agt_base', model: { id: 'standard' }, system: rec.systemPrompt, tools: [] },
+        } as unknown as ManagedAgentsSession
+      },
+      async retrieveSession(sid) {
+        const rec = remoteSessions.get(sid)!
+        return { id: sid, status: rec.status, environment_id: 'env_ws', agent: { id: 'agt_base' } } as unknown as ManagedAgentsSession
+      },
+      async sendEvents(sid, events) {
+        const rec = remoteSessions.get(sid)!
+        const userEv = events[0] as { type: string; content?: Array<{ type: string; text?: string }> }
+        const sentUserEventId = pushRemoteEvent(sid, userEv)
+        const promptText = (userEv.content ?? []).map(c => c.text ?? '').join('\n')
+
+        if (rec.workspaceKey === alphaIdentity.workspaceKey) {
+          activeAlphaTurns++
+          maxConcurrentAlphaTurns = Math.max(maxConcurrentAlphaTurns, activeAlphaTurns)
+          executionTimeline.push(`start:${sid}`)
+          await sleep(45)
+
+          if (promptText.includes('生成汇总表')) {
+            // Session Alpha-1 reads synced `data.txt` in /mnt/buckets/workspace and writes `summary.csv`
+            const raw = sharedStorage.readTextDirect(`${rec.prefix}data.txt`)
+            sharedStorage.putDirect(`${rec.prefix}summary.csv`, `source=${raw?.trim()},total=100\n`)
+            pushRemoteEvent(sid, {
+              type: 'agent.tool_use',
+              name: 'Write',
+              input: { file_path: `${CLOUD_WORKSPACE_MOUNT_DIR}/summary.csv` },
+            })
+            pushRemoteEvent(sid, {
+              type: 'agent.message',
+              content: [{ type: 'text', text: '已在 /mnt/buckets/workspace/summary.csv 生成汇总表。' }],
+            })
+          } else {
+            // Session Alpha-2 runs AFTER Alpha-1 (even if Alpha-1's sandbox was recycled) and reads `summary.csv`!
+            const table = sharedStorage.readTextDirect(`${rec.prefix}summary.csv`) ?? 'MISSING'
+            sharedStorage.putDirect(`${rec.prefix}report.md`, `# Report\nFrom table: ${table.trim()}\n`)
+            pushRemoteEvent(sid, {
+              type: 'agent.message',
+              content: [{ type: 'text', text: `已读取会话1汇总表（${table.trim()}）并生成报告 report.md。` }],
+            })
+          }
+          pushRemoteEvent(sid, { type: 'session.usage', total_credits: 0.5 })
+          pushRemoteEvent(sid, { type: 'session.status_idle', stop_reason: { type: 'end_turn' } })
+          executionTimeline.push(`end:${sid}`)
+          activeAlphaTurns--
+        } else {
+          // Workspace Beta runs concurrently without waiting for Workspace Alpha's write lease!
+          if (activeAlphaTurns > 0) betaRanWhileAlphaActive = true
+          executionTimeline.push(`beta:${sid}`)
+          const betaRaw = sharedStorage.readTextDirect(`${rec.prefix}data.txt`)
+          sharedStorage.putDirect(`${rec.prefix}beta-out.txt`, `BETA_PROCESSED:${betaRaw?.trim()}\n`)
+          pushRemoteEvent(sid, {
+            type: 'agent.message',
+            content: [{ type: 'text', text: 'Beta 工作区独立处理完成。' }],
+          })
+          pushRemoteEvent(sid, { type: 'session.status_idle', stop_reason: { type: 'end_turn' } })
+        }
+        return sentUserEventId
+      },
+      async *listSessionEvents(sid, afterId) {
+        const list = remoteSessions.get(sid)?.events ?? []
+        let pass = afterId === undefined
+        for (const item of list) {
+          if (!pass) {
+            if (item.id === afterId) pass = true
+            continue
+          }
+          yield item
+        }
+      },
+      async *streamSessionEvents(sid, lastEventId) {
+        for await (const ev of this.listSessionEvents!(sid, lastEventId, new AbortController().signal)) {
+          yield ev
+        }
+      },
+      async cancelSession() {},
+    }
+
+    const root = new Context()
+    root.plugin(JsonlPersistence, { root: storeDir })
+    root.plugin(PersistedSessionDataService)
+    root.plugin(SessionStore)
+    root.plugin(SessionProjectionRegistry)
+    root.plugin(LlmRuntime)
+    root.plugin(SystemPromptService, { personaPrefix: 'Test persona' })
+    root.plugin(ToolsService)
+    root.plugin(NativeToolRegistry)
+    root.plugin(AgentRegistry)
+    root.provide('agentPresets', { composedPreset: () => CLOUD_WORKSPACE_PRESET_ID })
+    root.plugin(QoderCloudAgentLoop, {
+      transport,
+      defaultModel: 'standard',
+      workspaceSyncStateDir: syncStateDir,
+      vfsWriteBackBarrierMs: 5,
+      enableWorkspaceWatch: false,
+    })
+    await new Promise<void>(resolve => {
+      root.inject(['agentLoop', 'sessionPersistence'], () => { resolve() })
+    })
+
+    try {
+      const [{ agent: alphaAgent1 }, { agent: alphaAgent2 }, { agent: betaAgent1 }] = await Promise.all([
+        root.agents.create({
+          sessionId: brandString<SessionId>('ws-alpha-sess-1'),
+          meta: { cwd: wsAlphaDir, agentPreset: CLOUD_WORKSPACE_PRESET_ID },
+          agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+        }),
+        root.agents.create({
+          sessionId: brandString<SessionId>('ws-alpha-sess-2'),
+          meta: { cwd: wsAlphaDir, agentPreset: CLOUD_WORKSPACE_PRESET_ID },
+          agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+        }),
+        root.agents.create({
+          sessionId: brandString<SessionId>('ws-beta-sess-1'),
+          meta: { cwd: wsBetaDir, agentPreset: CLOUD_WORKSPACE_PRESET_ID },
+          agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+        }),
+      ])
+
+      const qAlpha1 = alphaAgent1 as QoderCloudAgent
+      const qAlpha2 = alphaAgent2 as QoderCloudAgent
+      const qBeta1 = betaAgent1 as QoderCloudAgent
+
+      // Fire all 3 sessions concurrently:
+      // - Alpha-1 generates summary.csv
+      // - Alpha-2 (same workspace!) queues behind Alpha-1 and immediately consumes summary.csv to write report.md
+      // - Beta-1 (different workspace!) runs concurrently while Alpha-1 holds Workspace Alpha's lease
+      qAlpha1.followup(
+        createUserMessage({ content: [{ type: 'text', text: '分析 data.txt 并生成汇总表' }], source: { kind: 'user' } }),
+      )
+      await sleep(5)
+      qAlpha2.followup(
+        createUserMessage({ content: [{ type: 'text', text: '基于汇总表撰写报告' }], source: { kind: 'user' } }),
+      )
+      qBeta1.followup(
+        createUserMessage({ content: [{ type: 'text', text: '处理 Beta 工作区数据' }], source: { kind: 'user' } }),
+      )
+
+      await Promise.all([qAlpha1.whenIdle(), qAlpha2.whenIdle(), qBeta1.whenIdle()])
+
+      // 1. Same workspace N sessions were strictly serialized (no concurrent write collisions), while M workspaces ran in parallel!
+      expect(maxConcurrentAlphaTurns).toBe(1)
+      expect(betaRanWhileAlphaActive).toBe(true)
+
+      // 2. Both Alpha sessions shared the exact same cloud workspace environment & `/mnt/buckets/workspace`, isolated from Beta
+      expect(provisionedEnvs.size).toBe(2)
+      expect(qAlpha1.handoffState?.cloudEnvironmentId).toBe(qAlpha2.handoffState?.cloudEnvironmentId)
+      expect(qAlpha1.handoffState?.cloudEnvironmentId).not.toBe(qBeta1.handoffState?.cloudEnvironmentId)
+      expect(qAlpha1.handoffState?.cloudWorkspaceDir).toBe(CLOUD_WORKSPACE_MOUNT_DIR)
+
+      // 3. System prompt enforced `/mnt/buckets/workspace` + fail-closed mount invariant
+      const createdPrompt = remoteSessions.get(qAlpha1.currentRemoteSessionId!)!.systemPrompt
+      expect(createdPrompt).toContain(CLOUD_WORKSPACE_MOUNT_DIR)
+      expect(createdPrompt).toContain('FAIL-CLOSED MOUNT CHECK')
+
+      // 4. Session Alpha-2 read `summary.csv` produced by Session Alpha-1, AND both files materialized on local disk automatically!
+      expect(await readFile(join(wsAlphaDir, 'summary.csv'), 'utf8')).toBe('source=ALPHA_RAW_DATA,total=100\n')
+      expect(await readFile(join(wsAlphaDir, 'report.md'), 'utf8')).toBe(
+        '# Report\nFrom table: source=ALPHA_RAW_DATA,total=100\n',
+      )
+
+      // 5. Workspace Beta's same-named `data.txt` & output stayed 100% isolated from Workspace Alpha
+      expect(await readFile(join(wsAlphaDir, 'data.txt'), 'utf8')).toBe('ALPHA_RAW_DATA\n')
+      expect(await readFile(join(wsBetaDir, 'data.txt'), 'utf8')).toBe('BETA_RAW_DATA\n')
+      expect(await readFile(join(wsBetaDir, 'beta-out.txt'), 'utf8')).toBe('BETA_PROCESSED:BETA_RAW_DATA\n')
+      await expect(lstat(join(wsBetaDir, 'summary.csv'))).rejects.toThrow()
+
+      // 6. Test `/workspace status` and zero-sandbox `/workspace sync` after external mobile/cloud upload
+      sharedStorage.putDirect(`${alphaIdentity.storagePrefix}mobile-draft.md`, 'Uploaded from phone while laptop closed\n')
+      const syncCmd = await executeWorkspaceCommand({
+        commandId: 'ws_cmd_1',
+        agent: qAlpha2,
+        rawInput: 'sync',
+        signal: new AbortController().signal,
+      })
+      expect(syncCmd.kind).toBe('success')
+      expect(syncCmd.text).toContain('下载 1 个')
+      expect(await readFile(join(wsAlphaDir, 'mobile-draft.md'), 'utf8')).toBe(
+        'Uploaded from phone while laptop closed\n',
+      )
+
+      const statusCmd = await executeWorkspaceCommand({
+        commandId: 'ws_cmd_2',
+        agent: qAlpha2,
+        rawInput: 'status',
+        signal: new AbortController().signal,
+      })
+      expect(statusCmd.kind).toBe('success')
+      expect(statusCmd.text).toContain('已关联会话 2 个')
+      expect(statusCmd.text).toContain(CLOUD_WORKSPACE_MOUNT_DIR)
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('renders Stage 3 cloud-workspace badge, conflict indicator, and one-click sync/status buttons in Web UI', async () => {
+    vi.resetModules()
+    const load = vi.fn()
+    vi.stubGlobal('__ModuleLoader__', { load })
+    try {
+      await import('../src/web.ts')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const entry = load.mock.calls[0]![0]
+    const require = vi.fn(() => ({
+      createElement: (_tag: string, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+        props: props ?? {},
+        text: children
+          .map(c =>
+            typeof c === 'string'
+              ? c
+              : typeof c === 'object' && c !== null && 'text' in c
+                ? String((c as { text: unknown }).text)
+                : '',
+          )
+          .join(' '),
+        children,
+      }),
+    }))
+    const plugin = entry.factory(require)
+    const registered = new Map<string, (props: Record<string, unknown>) => unknown>()
+    plugin.apply({
+      effect: vi.fn(),
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          registered.set(opts.id, comp)
+          return () => {}
+        },
+      },
+    })
+
+    const HandoffControls = registered.get('qoder-cloud-agents-handoff')!
+    const setDraft = vi.fn()
+    const submit = vi.fn()
+
+    const node = HandoffControls({
+      useProjection: (k: string) =>
+        k === 'agentPreset'
+          ? CLOUD_WORKSPACE_PRESET_ID
+          : {
+              mode: 'cloud-workspace',
+              remoteSessionId: 'sess_cws_99',
+              cloudEnvironmentId: 'env_ws_1',
+              cloudWorkspaceDir: CLOUD_WORKSPACE_MOUNT_DIR,
+              storageId: 'stg_pool_1',
+              storagePrefix: 'workspaces/demo-123/',
+              fileCount: 18,
+              syncEpoch: 4,
+              conflictCount: 1,
+            },
+      useInput: (sel: (s: { draft: string; phase: string }) => unknown) => sel({ draft: '', phase: 'plain' }),
+      inputActions: { setDraft, submit },
+    }) as { text: string; children: Array<{ props: { onClick?: () => void } }> }
+
+    expect(node.text).toContain('云同步工作区 · 18 文件 · ⚠️ 1 冲突')
+    expect(node.text).toContain('同步文件')
+    expect(node.text).toContain('状态')
+
+    node.children[1]!.props.onClick!()
+    expect(setDraft).toHaveBeenCalledWith('/workspace sync')
+    node.children[2]!.props.onClick!()
+    expect(setDraft).toHaveBeenCalledWith('/workspace status')
+  })
+})

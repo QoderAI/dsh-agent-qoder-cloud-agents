@@ -1,5 +1,5 @@
 import { apply as applyModelPicker } from './model-picker.ts'
-import { isQoderPreset } from './preset-routing.ts'
+import { isCloudWorkspacePreset, isQoderPreset } from './preset-routing.ts'
 
 const dock = 'conversation.composer.dock'
 const inputLeft = 'conversation.input.left'
@@ -9,10 +9,15 @@ const handoffSlotId = 'qoder-cloud-agents-handoff'
 const handoffHeaderSlotId = 'qoder-cloud-agents-handoff-header'
 
 interface HandoffView {
-  readonly mode: 'local' | 'cloud'
+  readonly mode: 'local' | 'cloud' | 'cloud-workspace'
   readonly remoteSessionId: string | null
   readonly cloudEnvironmentId: string | null
   readonly cloudWorkspaceDir: string | null
+  readonly workspaceKey?: string | null
+  readonly storageId?: string | null
+  readonly storagePrefix?: string | null
+  readonly syncEpoch?: number | null
+  readonly conflictCount?: number | null
   readonly fileCount: number | null
   readonly updatedAt: string | null
 }
@@ -77,20 +82,27 @@ function factory(require: LoadReact) {
     const inputSlice = props.useInput ? props.useInput(s => ({ draft: s.draft, phase: s.phase })) : { draft: '', phase: 'plain' }
     const agentStatus = props.useConversation ? props.useConversation(s => s.status ?? 'idle') : 'idle'
 
-    if ((preset !== 'qoder-local' && handoff?.mode !== 'cloud') || !props.inputActions) return null
+    const inCloudWorkspace = isCloudWorkspacePreset(preset) || handoff?.mode === 'cloud-workspace'
+    if ((!inCloudWorkspace && preset !== 'qoder-local' && handoff?.mode !== 'cloud') || !props.inputActions) {
+      return null
+    }
 
     const busy = inputSlice.phase !== 'plain' || agentStatus === 'running'
-    const mode = handoff?.mode ?? 'local'
+    const mode = inCloudWorkspace ? 'cloud-workspace' : (handoff?.mode ?? 'local')
     const actions = props.inputActions
 
-    const triggerCommand = (subcommand: 'cloud' | 'local' | 'sync', forwardDraft: boolean) => {
+    const dispatchLine = (line: string) => {
       if (busy) return
+      actions.setDraft(line)
+      setTimeout(() => { actions.submit() }, 0)
+    }
+
+    const triggerHandoff = (subcommand: 'cloud' | 'local' | 'sync', forwardDraft: boolean) => {
       const currentDraft = forwardDraft ? inputSlice.draft.trim() : ''
       const line = currentDraft && !currentDraft.startsWith('/')
         ? `/handoff ${subcommand} ${currentDraft}`
         : `/handoff ${subcommand}`
-      actions.setDraft(line)
-      setTimeout(() => { actions.submit() }, 0)
+      dispatchLine(line)
     }
 
     const baseButtonStyle: Record<string, unknown> = {
@@ -108,6 +120,58 @@ function factory(require: LoadReact) {
       lineHeight: '20px',
       whiteSpace: 'nowrap',
       transition: 'opacity 120ms ease',
+    }
+
+    if (mode === 'cloud-workspace') {
+      const filesSuffix = handoff?.fileCount != null ? ` · ${handoff.fileCount} 文件` : ''
+      const conflicts = handoff?.conflictCount ?? 0
+      const wsTitle = [
+        `云同步工作区 (/mnt/buckets/workspace)`,
+        handoff?.storagePrefix ? `前缀: ${handoff.storagePrefix}` : '',
+        handoff?.storageId ? `存储池: ${handoff.storageId}` : '',
+        handoff?.syncEpoch != null ? `epoch #${handoff.syncEpoch}` : '',
+      ].filter(Boolean).join(' · ')
+
+      const badge = h('span', {
+        'data-handoff-mode': 'cloud-workspace',
+        title: wsTitle,
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+          padding: '1px 9px',
+          borderRadius: 999,
+          background: 'rgba(37, 99, 235, 0.12)',
+          color: '#1D4ED8',
+          fontWeight: 600,
+          fontSize: 'calc(var(--dsh-content-font-size-secondary, 13px) - 1px)',
+          lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
+          whiteSpace: 'nowrap',
+        },
+      }, `☁️ 云同步工作区${filesSuffix}${conflicts > 0 ? ` · ⚠️ ${conflicts} 冲突` : ''}`)
+
+      const syncBtn = h('button', {
+        type: 'button',
+        'data-workspace-action': 'sync',
+        disabled: busy,
+        title: '免唤醒沙箱立即双向增量同步本机目录 ⇄ 云端 Agentic Storage（/workspace sync）',
+        onClick: () => dispatchLine('/workspace sync'),
+        style: { ...baseButtonStyle, color: '#1D4ED8', borderColor: 'rgba(37, 99, 235, 0.35)' },
+      }, '🔄 同步文件')
+
+      const statusBtn = h('button', {
+        type: 'button',
+        'data-workspace-action': 'status',
+        disabled: busy,
+        title: '查看当前云工作区绑定、同步基线与多会话写锁状态（/workspace status）',
+        onClick: () => dispatchLine('/workspace status'),
+        style: { ...baseButtonStyle, color: 'var(--dsw-alias-label-secondary)' },
+      }, '📊 状态')
+
+      return h('span', {
+        'data-composer-stat': handoffSlotId,
+        style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, padding: '0 4px' },
+      }, badge, syncBtn, statusBtn)
     }
 
     if (mode === 'cloud') {
@@ -135,7 +199,7 @@ function factory(require: LoadReact) {
         'data-handoff-action': 'sync',
         disabled: busy,
         title: '拉取电脑合盖/离线期间云端沙箱产生的最新回复与工具执行进度（/handoff sync）',
-        onClick: () => triggerCommand('sync', false),
+        onClick: () => triggerHandoff('sync', false),
         style: { ...baseButtonStyle, color: 'var(--dsw-alias-label-secondary)' },
       }, '🔄 同步进度')
 
@@ -144,7 +208,7 @@ function factory(require: LoadReact) {
         'data-handoff-action': 'local',
         disabled: busy,
         title: '将云端沙箱修改的文件合并拉回本机工作区，并切回本机直接执行（/handoff local）',
-        onClick: () => triggerCommand('local', true),
+        onClick: () => triggerHandoff('local', true),
         style: {
           ...baseButtonStyle,
           borderColor: 'rgba(15, 118, 110, 0.45)',
@@ -166,7 +230,7 @@ function factory(require: LoadReact) {
       'data-handoff-action': 'cloud',
       disabled: busy,
       title: '打包本机工作区（含未提交改动）转至 Qoder 云端沙箱继续执行，合上电脑盖子也不中断（/handoff cloud）',
-      onClick: () => triggerCommand('cloud', true),
+      onClick: () => triggerHandoff('cloud', true),
       style: {
         ...baseButtonStyle,
         borderColor: 'rgba(194, 65, 12, 0.38)',

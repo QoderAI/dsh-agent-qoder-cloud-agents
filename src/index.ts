@@ -39,30 +39,68 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import {
+  AGENTIC_STORAGE_BETA_HEADER,
+  AGENTIC_STORAGE_BUCKET_PROVIDER,
+  CLOUD_WORKSPACE_BUCKET_MOUNT_NAME,
+  CLOUD_WORKSPACE_MOUNT_DIR,
+  CLOUD_WORKSPACE_PRESET_ID,
+  DEFAULT_AGENTIC_STORAGE_POOL_NAME,
   DEFAULT_BASE_URL,
   DEFAULT_BASE_URL_ENV_KEYS,
   DEFAULT_CLOUD_ENV_NAME,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
+  DEFAULT_VFS_WRITEBACK_BARRIER_MS,
   PREFERRED_CLOUD_ENV_NAMES,
   QODER_CLOUD_AGENTS_PROVIDER,
 } from './constants.ts'
 import {
+  QoderAgenticStorageHttpClient,
+  encodeStorageSubpath,
+  normalizeETag,
+  type AgenticStorageClient,
+  type AgenticStorageDirectoryPage,
+  type AgenticStorageEntry,
+  type AgenticStorageRemoteFile,
+  type AgenticStorageSpace,
+} from './agentic-storage.ts'
+import {
+  CLOUD_CONFLICT_SUFFIX,
+  CloudWorkspaceCoordinator,
+  CloudWorkspaceCoordinatorRegistry,
+  MAX_AGENTIC_STORAGE_OBJECT_PATH_BYTES,
+  MAX_CLOUD_WORKSPACE_SINGLE_FILE_BYTES,
+  WorkspaceSyncStateStore,
+  deriveCloudWorkspaceIdentity,
+  reconcileCloudWorkspace,
+  shouldExcludeSyncPath,
+  type CloudWorkspaceBindingInfo,
+  type CloudWorkspaceIdentity,
+  type CloudWorkspaceSyncSummary,
+  type SyncDirection,
+  type WorkspaceSyncManifest,
+} from './cloud-workspace-sync.ts'
+import {
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
   type CreateCloudSandboxSessionInput,
+  type CreateCloudWorkspaceSessionInput,
+  type EnsureCloudWorkspaceEnvironmentInput,
   type QoderCloudAgentsTransport,
   type UpdateCloudSandboxSessionAgentInput,
 } from './client.ts'
 import {
   QoderCloudAgent,
+  type CloudWorkspaceStatusView,
+  type CloudWorkspaceSyncOutcome,
   type HandoffSyncOutcome,
   type HandoffToCloudOutcome,
   type HandoffToLocalOutcome,
 } from './agent.ts'
 import { creditsProjection, type CreditsState } from './credits.ts'
 import { registerHandoffCommand } from './handoff-command.ts'
+import { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 import {
   HandoffTracker,
   handoffProjection,
@@ -86,7 +124,13 @@ import { inboxProjectionDefinition, type KernelInboxState } from './inbox.ts'
 import { QoderCloudModelCatalogAdapter } from './model-catalog.ts'
 
 export {
+  AGENTIC_STORAGE_BETA_HEADER,
+  AGENTIC_STORAGE_BUCKET_PROVIDER,
   BUILTIN_AGENT_TOOLSET_TYPE,
+  CLOUD_WORKSPACE_BUCKET_MOUNT_NAME,
+  CLOUD_WORKSPACE_MOUNT_DIR,
+  CLOUD_WORKSPACE_PRESET_ID,
+  DEFAULT_AGENTIC_STORAGE_POOL_NAME,
   DEFAULT_BASE_AGENT_NAME,
   DEFAULT_BASE_URL,
   DEFAULT_CLOUD_ENV_NAME,
@@ -94,10 +138,37 @@ export {
   DEFAULT_MODEL_ID,
   DEFAULT_PAT_ENV_KEYS,
   DEFAULT_SELF_HOSTED_ENV_NAME,
+  DEFAULT_VFS_WRITEBACK_BARRIER_MS,
   PREFERRED_CLOUD_ENV_NAMES,
   QODER_CLOUD_AGENTS_PROVIDER,
   QODER_CLOUD_AGENTS_PROVIDER_NAME,
 } from './constants.ts'
+export {
+  QoderAgenticStorageHttpClient,
+  encodeStorageSubpath,
+  normalizeETag,
+  type AgenticStorageClient,
+  type AgenticStorageDirectoryPage,
+  type AgenticStorageEntry,
+  type AgenticStorageRemoteFile,
+  type AgenticStorageSpace,
+} from './agentic-storage.ts'
+export {
+  CLOUD_CONFLICT_SUFFIX,
+  CloudWorkspaceCoordinator,
+  CloudWorkspaceCoordinatorRegistry,
+  MAX_AGENTIC_STORAGE_OBJECT_PATH_BYTES,
+  MAX_CLOUD_WORKSPACE_SINGLE_FILE_BYTES,
+  WorkspaceSyncStateStore,
+  deriveCloudWorkspaceIdentity,
+  reconcileCloudWorkspace,
+  shouldExcludeSyncPath,
+  type CloudWorkspaceBindingInfo,
+  type CloudWorkspaceIdentity,
+  type CloudWorkspaceSyncSummary,
+  type SyncDirection,
+  type WorkspaceSyncManifest,
+} from './cloud-workspace-sync.ts'
 export {
   automaticModel,
   matchCatalogModel,
@@ -105,7 +176,9 @@ export {
   QoderCloudAgentsClient,
   QoderCloudAgentsError,
   type CreateCloudSandboxSessionInput,
+  type CreateCloudWorkspaceSessionInput,
   type CreateKernelSessionInput,
+  type EnsureCloudWorkspaceEnvironmentInput,
   type QoderCloudAgentsClientOptions,
   type QoderCloudAgentsTransport,
   type UpdateCloudSandboxSessionAgentInput,
@@ -113,6 +186,8 @@ export {
 } from './client.ts'
 export {
   QoderCloudAgent,
+  type CloudWorkspaceStatusView,
+  type CloudWorkspaceSyncOutcome,
   type HandoffSyncOutcome,
   type HandoffToCloudOutcome,
   type HandoffToLocalOutcome,
@@ -136,6 +211,7 @@ export {
   type PackedWorkspaceResult,
 } from './handoff-workspace.ts'
 export { executeHandoffCommand, registerHandoffCommand } from './handoff-command.ts'
+export { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 export { QoderCloudModelCatalogAdapter } from './model-catalog.ts'
 export { projectRemoteStepStream, type StepStreamOutcome } from './event-projector.ts'
 export {
@@ -321,6 +397,10 @@ export interface RawConfig {
   agents?: ConfiguredAgentEntry[]
   /** Optional injected transport used in deterministic unit and integration tests. */
   transport?: QoderCloudAgentsTransport
+  /** Optional sync state directory override and barrier tuning for deterministic tests. */
+  workspaceSyncStateDir?: string
+  vfsWriteBackBarrierMs?: number
+  enableWorkspaceWatch?: boolean
 }
 
 function applyLauncherIdentities(
@@ -372,6 +452,9 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     baseAgentId: z.string(),
     defaultModel: z.string().default(DEFAULT_MODEL_ID),
     transport: z.any(),
+    workspaceSyncStateDir: z.string(),
+    vfsWriteBackBarrierMs: z.number().min(0),
+    enableWorkspaceWatch: z.boolean(),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1) as unknown as z<SessionId>,
@@ -395,11 +478,33 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
   private cachedClientKey: string | undefined
   private cachedClient: QoderCloudAgentsTransport | undefined
   private catalogAdapter!: QoderCloudModelCatalogAdapter
+  readonly workspaceCoordinators: CloudWorkspaceCoordinatorRegistry
+  private readonly vfsWriteBackBarrierMs?: number
+  private readonly enableWorkspaceWatch?: boolean
 
-  constructor(ctx: Context, config: Config & { transport?: QoderCloudAgentsTransport }) {
+  constructor(
+    ctx: Context,
+    config: Config & {
+      transport?: QoderCloudAgentsTransport
+      workspaceSyncStateDir?: string
+      vfsWriteBackBarrierMs?: number
+      enableWorkspaceWatch?: boolean
+    },
+  ) {
     super(ctx, 'agentLoop')
-    const { transport, ...rest } = config
+    const {
+      transport,
+      workspaceSyncStateDir,
+      vfsWriteBackBarrierMs,
+      enableWorkspaceWatch,
+      ...rest
+    } = config
     this.injectedTransport = transport
+    this.vfsWriteBackBarrierMs = vfsWriteBackBarrierMs
+    this.enableWorkspaceWatch = enableWorkspaceWatch
+    this.workspaceCoordinators = new CloudWorkspaceCoordinatorRegistry({
+      ...(workspaceSyncStateDir ? { stateDir: workspaceSyncStateDir } : {}),
+    })
     this.config = {
       ...rest,
       agents: applyLauncherIdentities(rest.agents, ctx.get(CONFIGURED_AGENT_IDENTITIES_KEY)),
@@ -413,7 +518,10 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     const ctx = this.runtime.ctx
     const ownership = this.ownership
 
-    ctx.effect(() => () => ownership.dispose(), 'qoderCloudAgentLoop.transactions()')
+    ctx.effect(() => () => {
+      this.workspaceCoordinators.disposeAll()
+      return ownership.dispose()
+    }, 'qoderCloudAgentLoop.transactions()')
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
     this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
     this.creditsProjectionHandle = await ctx.sessionProjections.register(creditsProjection)
@@ -421,6 +529,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
 
     ctx.inject(['commands'], (commandCtx: Context) => {
       registerHandoffCommand(commandCtx)
+      registerWorkspaceCommand(commandCtx)
     })
 
     this.catalogAdapter = new QoderCloudModelCatalogAdapter(signal => this.resolveClient(signal), undefined, ctx)
@@ -754,6 +863,13 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
         reconcileModel: (sel: Readonly<ModelSelection>, sig?: AbortSignal) =>
           this.catalogAdapter.reconcileSelection(sel, sig),
         maxParallelToolCalls: () => readVolatileNumber(this.config.maxParallelToolCalls),
+        workspaceCoordinators: this.workspaceCoordinators,
+        ...(this.vfsWriteBackBarrierMs === undefined
+          ? {}
+          : { vfsWriteBackBarrierMs: this.vfsWriteBackBarrierMs }),
+        ...(this.enableWorkspaceWatch === undefined
+          ? {}
+          : { enableWorkspaceWatch: this.enableWorkspaceWatch }),
       }
       unfollowOwner = ownerCtx.effect(function* () {
         const created = (machine = new QoderCloudAgent(

@@ -25,7 +25,14 @@ import {
 import { ProviderRequestId, type LlmFailure } from '@deepseek-ai/dsh-llm'
 import { validateCustomTools } from './tools-bridge.ts'
 import {
+  QoderAgenticStorageHttpClient,
+  type AgenticStorageClient,
+} from './agentic-storage.ts'
+import {
+  AGENTIC_STORAGE_BETA_HEADER,
+  AGENTIC_STORAGE_BUCKET_PROVIDER,
   BUILTIN_AGENT_TOOLSET_TYPE,
+  CLOUD_WORKSPACE_BUCKET_MOUNT_NAME,
   DEFAULT_BASE_AGENT_NAME,
   DEFAULT_BASE_URL,
   DEFAULT_CLOUD_ENV_ID_KEYS,
@@ -78,6 +85,28 @@ export interface CreateCloudSandboxSessionInput {
   readonly systemPrompt: string
   readonly resources?: readonly SessionNewParamsResourceUnion[]
   readonly onCreated?: (id: string, cloudEnvironmentId: string) => Promise<void>
+  readonly title?: string
+  readonly metadata?: Record<string, string>
+  readonly environmentVariables?: Record<string, string>
+}
+
+export interface EnsureCloudWorkspaceEnvironmentInput {
+  readonly workspaceKey: string
+  readonly environmentName: string
+  readonly prefix: string
+  readonly storageId?: string
+}
+
+export interface CreateCloudWorkspaceSessionInput {
+  readonly model: string
+  readonly reasoningEffort?: string
+  readonly systemPrompt: string
+  readonly workspaceKey: string
+  readonly environmentName: string
+  readonly prefix: string
+  readonly storageId?: string
+  readonly cloudEnvironmentId?: string
+  readonly onCreated?: (id: string, cloudEnvironmentId: string, storageId: string) => Promise<void>
   readonly title?: string
   readonly metadata?: Record<string, string>
   readonly environmentVariables?: Record<string, string>
@@ -224,6 +253,18 @@ export interface QoderCloudAgentsTransport {
     input: CreateCloudSandboxSessionInput,
     signal?: AbortSignal,
   ): Promise<ManagedAgentsSession & { readonly cloudEnvironmentId: string }>
+  /** Stage 3 Agentic Storage client for zero-sandbox workspace file sync. */
+  readonly agenticStorage?: AgenticStorageClient
+  /** Provision or reuse the per-workspace cloud environment mounting `/mnt/buckets/workspace`. */
+  ensureCloudWorkspaceEnvironment?(
+    input: EnsureCloudWorkspaceEnvironmentInput,
+    signal?: AbortSignal,
+  ): Promise<{ readonly environmentId: string; readonly storageId: string }>
+  /** Create a cloud workspace session sharing `workspaces/<workspaceKey>/` at `/mnt/buckets/workspace`. */
+  createCloudWorkspaceSession?(
+    input: CreateCloudWorkspaceSessionInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession & { readonly cloudEnvironmentId: string; readonly storageId: string }>
   updateCloudSandboxSessionAgent?(
     sessionId: string,
     patch: UpdateCloudSandboxSessionAgentInput,
@@ -343,9 +384,16 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
   private autoId: string | undefined
   private catalogModels: readonly ModelInfo[] | undefined
   private readonly sdk: ManagedClient
+  readonly agenticStorage: AgenticStorageClient
+  private readonly rawBaseURL: string
+  private readonly rawToken: string
+  private readonly rawExtraHeaders: Readonly<Record<string, string>>
+  private readonly rawFetch: typeof fetch
   private cachedEnvironmentId: string | undefined
   private cachedCloudEnvironmentId: string | undefined
   private cachedBaseAgentId: string | undefined
+  private readonly cachedWorkspaceEnvs = new Map<string, string>()
+  private readonly provisioningWorkspaceEnvs = new Map<string, Promise<string>>()
   private provisioningEnv: Promise<string> | undefined
   private provisioningCloudEnv: Promise<string> | undefined
   private provisioningAgent: Promise<string> | undefined
@@ -358,9 +406,19 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     this.environmentId = options.environmentId
     this.cloudEnvironmentId = options.cloudEnvironmentId
     this.baseAgentId = options.baseAgentId
+    this.rawBaseURL = (options.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+    this.rawToken = options.token
+    this.rawExtraHeaders = options.headers ?? {}
+    this.rawFetch = options.fetch ?? globalThis.fetch
+    this.agenticStorage = new QoderAgenticStorageHttpClient({
+      token: options.token,
+      baseURL: this.rawBaseURL,
+      headers: options.headers,
+      fetch: options.fetch,
+    })
     this.sdk = new ManagedClient({
       pat: options.token,
-      baseURL: (options.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, ''),
+      baseURL: this.rawBaseURL,
       maxRetries: options.maxRetries ?? 2,
       ...(options.headers === undefined ? {} : { defaultHeaders: options.headers }),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -763,6 +821,180 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
       systemPrompt: input.systemPrompt,
     }, signal)
     return Object.assign(updated, { cloudEnvironmentId })
+  }
+
+  async ensureCloudWorkspaceEnvironment(
+    input: EnsureCloudWorkspaceEnvironmentInput,
+    signal?: AbortSignal,
+  ): Promise<{ readonly environmentId: string; readonly storageId: string }> {
+    const storageId = input.storageId ?? (await this.agenticStorage.ensureWorkspaceStoragePool(signal)).id
+    const normalizedPrefix = input.prefix.replace(/^\/+|\/+$/g, '') + '/'
+    const cacheKey = `${storageId}:${normalizedPrefix}`
+    const cachedEnvId = this.cachedWorkspaceEnvs.get(cacheKey)
+    if (cachedEnvId) {
+      return { environmentId: cachedEnvId, storageId }
+    }
+    let pending = this.provisioningWorkspaceEnvs.get(cacheKey)
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const matchesTargetMount = (cfgRaw: unknown): boolean => {
+            if (!cfgRaw || typeof cfgRaw !== 'object') return false
+            const cfg = cfgRaw as {
+              type?: string
+              runtime_mode?: string
+              storage?: { buckets?: Array<Record<string, unknown>> }
+            }
+            if (cfg.type !== 'cloud' || cfg.runtime_mode === 'shared') return false
+            const buckets = cfg.storage?.buckets
+            if (!Array.isArray(buckets)) return false
+            return buckets.some(
+              b =>
+                b.name === CLOUD_WORKSPACE_BUCKET_MOUNT_NAME &&
+                b.provider === AGENTIC_STORAGE_BUCKET_PROVIDER &&
+                b.storage_id === storageId &&
+                (String(b.prefix ?? '').replace(/^\/+|\/+$/g, '') + '/') === normalizedPrefix &&
+                b.access === 'read_write',
+            )
+          }
+
+          for await (const env of this.sdk.environments.list({ limit: 100 }, { signal: signal ?? null })) {
+            if (env.archived_at) continue
+            if (matchesTargetMount(env.config)) {
+              this.cachedWorkspaceEnvs.set(cacheKey, env.id)
+              return env.id
+            }
+          }
+
+          const createRes = await this.rawFetch(`${this.rawBaseURL}/environments`, {
+            method: 'POST',
+            headers: {
+              ...this.rawExtraHeaders,
+              Authorization: `Bearer ${this.rawToken}`,
+              'x-qoder-beta': AGENTIC_STORAGE_BETA_HEADER,
+              'Idempotency-Key': randomUUID(),
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name: input.environmentName,
+              description: `Synchronized cloud workspace environment for ${input.workspaceKey}`,
+              config: {
+                type: 'cloud',
+                networking: { type: 'unrestricted' },
+                storage: {
+                  buckets: [
+                    {
+                      name: CLOUD_WORKSPACE_BUCKET_MOUNT_NAME,
+                      provider: AGENTIC_STORAGE_BUCKET_PROVIDER,
+                      storage_id: storageId,
+                      prefix: normalizedPrefix,
+                      access: 'read_write',
+                    },
+                  ],
+                },
+              },
+              metadata: {
+                source: 'dsh-agent-qoder-cloud-agents',
+                dsh_workspace_key: input.workspaceKey,
+                storage_id: storageId,
+                storage_prefix: normalizedPrefix,
+              },
+            }),
+            signal,
+          })
+
+          if (!createRes.ok) {
+            const errText = await createRes.text().catch(() => '')
+            let errType = 'api_error'
+            let errMsg = `${createRes.status} ${createRes.statusText}`
+            let reqId: string | undefined
+            if (errText) {
+              try {
+                const parsed = JSON.parse(errText) as {
+                  error?: { type?: string; message?: string }
+                  request_id?: string
+                }
+                if (parsed?.error?.message) {
+                  errType = parsed.error.type ?? errType
+                  errMsg = parsed.error.message
+                  reqId = parsed.request_id
+                }
+              } catch {
+                errMsg = errText.slice(0, 300)
+              }
+            }
+            throw new QoderCloudAgentsError(createRes.status, errType, errMsg, reqId)
+          }
+
+          const created = (await createRes.json()) as { id: string }
+          if (!created?.id) throw new Error('Qoder Cloud Agents did not return an environment ID.')
+          this.cachedWorkspaceEnvs.set(cacheKey, created.id)
+          return created.id
+        } finally {
+          this.provisioningWorkspaceEnvs.delete(cacheKey)
+        }
+      })()
+      this.provisioningWorkspaceEnvs.set(cacheKey, pending)
+    }
+    const environmentId = await this.call(signal, () => pending!)
+    return { environmentId, storageId }
+  }
+
+  async createCloudWorkspaceSession(
+    input: CreateCloudWorkspaceSessionInput,
+    signal?: AbortSignal,
+  ): Promise<ManagedAgentsSession & { readonly cloudEnvironmentId: string; readonly storageId: string }> {
+    const resolvedModel = await this.resolveRequestedModel(input.model, input.reasoningEffort, signal)
+    const [envInfo, baseAgentId] = await Promise.all([
+      input.cloudEnvironmentId && input.storageId
+        ? Promise.resolve({ environmentId: input.cloudEnvironmentId, storageId: input.storageId })
+        : this.ensureCloudWorkspaceEnvironment(
+            {
+              workspaceKey: input.workspaceKey,
+              environmentName: input.environmentName,
+              prefix: input.prefix,
+              storageId: input.storageId,
+            },
+            signal,
+          ),
+      this.ensureBaseAgent(resolvedModel.id, signal),
+    ])
+    const created = await this.call(signal, () =>
+      this.sdk.sessions.create(
+        {
+          environment_id: envInfo.environmentId,
+          agent: baseAgentId,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.environmentVariables === undefined
+            ? {}
+            : { environment_variables: input.environmentVariables }),
+          metadata: {
+            source: 'dsh-agent-qoder-cloud-agents',
+            execution_mode: 'cloud_workspace',
+            dsh_workspace_key: input.workspaceKey,
+            storage_id: envInfo.storageId,
+            storage_prefix: input.prefix,
+            ...input.metadata,
+          },
+        },
+        postOptions(signal),
+      ),
+    )
+
+    await input.onCreated?.(created.id, envInfo.environmentId, envInfo.storageId)
+    const updated = await this.updateCloudSandboxSessionAgent(
+      created.id,
+      {
+        model: resolvedModel,
+        systemPrompt: input.systemPrompt,
+      },
+      signal,
+    )
+    return Object.assign(updated, {
+      cloudEnvironmentId: envInfo.environmentId,
+      storageId: envInfo.storageId,
+    })
   }
 
   async updateCloudSandboxSessionAgent(

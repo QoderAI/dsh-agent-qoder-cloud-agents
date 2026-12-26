@@ -100,6 +100,18 @@ export async function executeHandoffCommand(
   if (sub === 'status') {
     const state = agent.handoffState
     const mode = agent.executionMode
+    if (mode === 'cloud-workspace') {
+      return {
+        kind: 'success',
+        text: [
+          `当前执行模式：☁️ Qoder 云同步工作区（Agentic Storage 持久化 + 本机双向增量同步）`,
+          `云端挂载目录：${state?.cloudWorkspaceDir ?? '/mnt/buckets/workspace'}（存储池：${state?.storageId ?? '自动分配'} · 前缀：${state?.storagePrefix ?? 'workspaces/*'}）`,
+          ...(state?.remoteSessionId ? [`云端会话 ID：${state.remoteSessionId}（环境：${state.cloudEnvironmentId ?? 'cloud'}）`] : []),
+          `同步基线：${state?.fileCount ?? 0} 个文件 · epoch #${state?.syncEpoch ?? 0}${state?.conflictCount ? ` · ⚠️ 冲突 ${state.conflictCount} 个` : ''}`,
+          `操作提示：输入 /workspace sync 立即免唤醒沙箱同步双端文件，或输入 /workspace status 查看多会话写锁队列。`,
+        ].join('\n'),
+      }
+    }
     if (mode === 'cloud' && state?.remoteSessionId) {
       return {
         kind: 'success',
@@ -169,6 +181,18 @@ export async function executeHandoffCommand(
     }
 
     if (sub === 'sync' || sub === 'pull-events') {
+      if (agent.executionMode === 'cloud-workspace' || agent.model.preset === 'qoder-cloud-workspace') {
+        const outcome = await runWithLinkedAbort(agent, signal, s => agent.syncCloudWorkspace('bidirectional', s))
+        const { sync, progress } = outcome
+        return {
+          kind: 'success',
+          text:
+            `🔄 云同步工作区已对齐（上传 ${sync.uploaded.length} 个、下载 ${sync.downloaded.length} 个、云删 ${sync.deletedRemote.length} 个、本删 ${sync.deletedLocal.length} 个 · 共 ${sync.totalTrackedFiles} 个文件 · epoch #${sync.epoch}）` +
+            (progress && (progress.newMessagesCount > 0 || progress.newToolCallsCount > 0)
+              ? `\n同时追平离线对话：${progress.newMessagesCount} 条回复、${progress.newToolCallsCount} 次工具执行。`
+              : ''),
+        }
+      }
       const synced = await runWithLinkedAbort(agent, signal, s => agent.syncCloudProgress(s))
       return {
         kind: 'success',
