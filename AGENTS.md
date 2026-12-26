@@ -68,7 +68,9 @@ node ./lib/bin.js status --port 3080
    - Keep `ptc-runtime` and `subagent-fork-in-process` on the host. DSH Web disables host-level compaction, workflow and fork tools and mounts them per preset. Preserve the original preset declarations and native model adapters.
 3. **Qoder session and tool policy**
    - The base cloud agent MUST keep `agent_toolset_20260401: { enabled: false }` on a `{"type": "self_hosted"}` environment so zero cloud containers are spawned by default.
-   - By default, `qoder-local` sends host tools as `custom` definitions to Qoder (`self_hosted`), while `qoder-chat` enables only Qoder's `WebSearch` and `WebFetch`. Only when the user explicitly triggers Local -> Cloud Handoff (`/handoff cloud` / `☁️ 转云端继续`) does `qoder-local` switch its bound session to a managed `cloud` environment with `agent_toolset_20260401` enabled (`always_allow`) and zero host `custom` tools until `/handoff local` switches back. Native DSH presets use the selected DSH adapter without creating Qoder sessions.
+   - By default, `qoder-local` sends host tools as `custom` definitions to Qoder (`self_hosted`), while `qoder-chat` enables only Qoder's `WebSearch` and `WebFetch`. Only when the user explicitly triggers Local -> Cloud Handoff (`/handoff cloud` / `☁️ 转云端继续`) does `qoder-local` switch its bound session to a managed `cloud` environment with `agent_toolset_20260401` enabled (`always_allow`) and zero host `custom` tools until `/handoff local` switches back.
+   - `qoder-cloud-workspace` (`Qoder 云同步工作区`) mounts a per-user `AgenticStorage` pool (`dsh-workspaces`, `stg_*`) under isolated workspace prefixes (`workspaces/<key>/`) at `/mnt/buckets/workspace` inside cloud sandboxes, coordinates `1 User : M Workspaces : N Sessions` via FIFO write leases + `1.5s` VFS write-back barrier + `31s` warm-sandbox `DirCacheTime` coherence barrier, and performs zero-sandbox `ETag + SHA-256` bidirectional sync (`*.qoder-cloud-conflict`). Explicitly bound cloud workspaces (`_bindings.json`) display teal `☁️` cloud icons, auto-select `qoder-cloud-workspace` on new sessions, and suppress `/handoff cloud`.
+   - Native DSH presets use the selected DSH adapter without creating Qoder sessions.
    - Session creation MUST follow the 3-step wire contract in [`src/client.ts`](./src/client.ts):
      1. `POST /sessions` with `agent: baseAgentId` and `environment_id` (server rejects `agent_with_overrides` on `POST /sessions`);
      2. `POST /sessions/{id}` with `agent: { model, system, tools }`;
@@ -84,12 +86,13 @@ node ./lib/bin.js status --port 3080
 
 | Path | Responsibility |
 |---|---|
-| `cordis.patch.yml` | Replace the default agent loop, register `qoder-local` and `qoder-chat`, and retain native DSH adapters |
-| `src/index.ts` | `QoderCloudAgentLoop` factory, credential discovery, agent creation and restoration |
-| `src/agent.ts`, `src/inbox.ts`, `src/assistant-stream.ts` | `QoderCloudAgent` steps, Local <-> Cloud handoff orchestration, queued input, assistant streaming, tool execution and cancellation |
+| `cordis.patch.yml` | Replace the default agent loop, register `qoder-local`, `qoder-cloud-workspace`, and `qoder-chat`, and retain native DSH adapters |
+| `src/index.ts` | `QoderCloudAgentLoop` factory, credential discovery, cloud workspace Typert service registration, agent creation and restoration |
+| `src/agent.ts`, `src/inbox.ts`, `src/assistant-stream.ts` | `QoderCloudAgent` steps, Local <-> Cloud handoff & Cloud Synchronized Workspace turn orchestration, queued input, streaming, tool execution and cancellation |
+| `src/agentic-storage.ts`, `src/cloud-workspace-sync.ts`, `src/cloud-workspace-catalog.ts`, `src/cloud-workspace-remote-spec.ts`, `src/workspace-command.ts` | Zero-sandbox Agentic Storage HTTP client, `ETag + SHA-256` 3-way bidirectional sync, multi-session FIFO write-lease coordinator, remote cloud workspace browser/creator & prefix binding, Typert RPC spec, and `/workspace` command |
 | `src/handoff-workspace.ts`, `src/handoff-state.ts`, `src/handoff-command.ts` | Dirty workspace snapshot packager, Python 3 cloud delta exporter, SHA-256 3-way conflict-safe applier, handoff projection and `/handoff` command |
 | `src/preset-routing.ts`, `src/preset-model.ts` | Provider eligibility, model selection and native route restoration |
-| `src/model-picker.ts`, `src/web.ts`, `src/credits.ts` | Per-session model filtering, Web handoff pills/controls and per-remote-session cumulative Qoder Credits |
+| `src/model-picker.ts`, `src/web.ts`, `src/credits.ts` | Per-session model filtering, cloud workspace picker modal & `☁️` sidebar/hero icons, Web handoff/sync pills and per-remote-session cumulative Qoder Credits |
 | `src/client.ts` | Qoder Cloud Agents SDK adapter (`self_hosted` environment, base agent cache, session create/update/stream/cancel) |
 | `src/tools-bridge.ts` | `ctx.tools` -> `custom` tool schema conversion, `local__*` wire name codec, SHA-256 hot-update fingerprint |
 | `src/event-projector.ts` | `event_deltas` streaming reconciliation, final event deduplication, `custom_tool_use` & `status_idle` projection |

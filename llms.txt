@@ -1,6 +1,6 @@
 # dsh-agent-qoder-cloud-agents
 
-> Decoupled Qoder Cloud Agents kernel driver (`AgentFactory`) and declarative bundle overlay (`cordis.patch.yml`) for DeepSeek Harness (`dsh`), enabling local `127.0.0.1` Web and Desktop workbenches with cloud model orchestration (`self_hosted`, zero cloud containers) and 100% local host tool & MCP execution.
+> Decoupled Qoder Cloud Agents kernel driver (`AgentFactory`) and declarative bundle overlay (`cordis.patch.yml`) for DeepSeek Harness (`dsh`), combining `0 ms` `self_hosted` local tool execution + Local <-> Cloud Handoff (`qoder-local`), multi-session Agentic Storage synchronized cloud workspaces (`qoder-cloud-workspace`, `/mnt/buckets/workspace`), and zero-host-exposure web research (`qoder-chat`).
 
 ## Autonomous Agent Bootstrap (Clone -> Modify -> Verify -> Install -> Start)
 
@@ -21,9 +21,10 @@
 
 - [AGENTS.md](./AGENTS.md): Full coding agent runbook, hard invariants (`local__*` reserved tool codec, 3-step session wire contract, naming policy), and module map.
 - [README.md](./README.md): Architecture overview, SVG diagrams, compatibility matrix, and operations/troubleshooting guide.
-- [cordis.patch.yml](./cordis.patch.yml): Declarative bundle patch disabling default `agent-loop` and registering preset `qoder-local`.
+- [cordis.patch.yml](./cordis.patch.yml): Declarative bundle patch disabling default `agent-loop` and registering `qoder-local`, `qoder-cloud-workspace`, and `qoder-chat`.
 - [src/bin.ts](./src/bin.ts): `qoder-harness` CLI (`up`, `status`, `down`, `install`, `doctor`, `web`).
-- [src/agent.ts](./src/agent.ts): `QoderCloudAgentLoop` turn/step lifecycle and local `ctx.tools.execute` loop.
+- [src/agent.ts](./src/agent.ts): `QoderCloudAgent` turn/step lifecycle, local `ctx.tools.execute` loop, Local <-> Cloud Handoff, and Cloud Synchronized Workspace execution.
+- [src/agentic-storage.ts](./src/agentic-storage.ts) & [src/cloud-workspace-sync.ts](./src/cloud-workspace-sync.ts) & [src/cloud-workspace-catalog.ts](./src/cloud-workspace-catalog.ts): Zero-sandbox Agentic Storage HTTP client, `1 User : M Workspaces : N Sessions` coordinator, remote workspace browser/creator, and `ETag + SHA-256` bidirectional sync.
 - [src/client.ts](./src/client.ts): Qoder Cloud Agents control-plane client (`self_hosted` environment, session create/update/stream/cancel).
 - [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
 - [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
