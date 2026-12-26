@@ -2,7 +2,7 @@
   "name": "@qoder-ai/dsh-agent-qoder-cloud-agents",
   "description": "Qoder Cloud Agents kernel driver and local Web/Desktop bundle for DeepSeek Harness",
   "homepage": "https://github.com/QoderAI/dsh-agent-qoder-cloud-agents#readme",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git"
@@ -32,6 +32,7 @@
   },
   "files": [
     "icon.svg",
+    "docs/images/*.svg",
     "locale/*.json",
     "cordis.patch.yml",
     "lib/*.js",
@@ -52,11 +53,15 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-agent-preset",
         "@deepseek-ai/dsh-client-ui-model-selection",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-session",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     },
     "bundle": {

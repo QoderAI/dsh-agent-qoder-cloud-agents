@@ -1,10 +1,11 @@
 /**
- * Durable session state and client UI projection for Local <-> Cloud Handoff.
+ * Durable session state and client UI projection for Local <-> Cloud Handoff
+ * and Stage 3 Cloud-Primary Synchronized Workspaces (`qoder-cloud-workspace`).
  *
- * Tracks whether a `qoder-local` DSH session is currently executing tools on the
- * user's host (`mode: 'local'`, `self_hosted` environment) or inside an autonomous
- * Qoder Cloud container (`mode: 'cloud'`, `cloud` environment) so the laptop lid
- * can close mid-work and later pull file deltas back cleanly.
+ * Tracks whether a DSH session is executing tools on the user's host (`mode: 'local'`,
+ * `self_hosted` environment), inside an explicit handoff container (`mode: 'cloud'`),
+ * or inside a persistent Agentic Storage workspace (`mode: 'cloud-workspace'`, mounted
+ * at `/mnt/buckets/workspace` with zero-sandbox ETag bidirectional sync).
  *
  * @module dsh-agent-qoder-cloud-agents/handoff-state
  */
@@ -16,15 +17,20 @@ import { z } from 'zod'
 
 export const HANDOFF_RECORD_TYPE = 'plugin:dsh-agent-qoder-cloud-agents/handoff-v1' as const
 
-export type HandoffExecutionMode = 'local' | 'cloud'
+export type HandoffExecutionMode = 'local' | 'cloud' | 'cloud-workspace'
 
 export const handoffRecordSchema = z.object({
   localSessionId: z.string().min(1),
-  mode: z.enum(['local', 'cloud']),
+  mode: z.enum(['local', 'cloud', 'cloud-workspace']),
   remoteSessionId: z.string().min(1).optional(),
   cloudEnvironmentId: z.string().min(1).optional(),
   cloudWorkspaceDir: z.string().min(1).optional(),
   workspaceName: z.string().min(1).optional(),
+  workspaceKey: z.string().min(1).optional(),
+  storageId: z.string().min(1).optional(),
+  storagePrefix: z.string().min(1).optional(),
+  syncEpoch: z.number().int().nonnegative().optional(),
+  conflictCount: z.number().int().nonnegative().optional(),
   fileCount: z.number().int().nonnegative().optional(),
   baselineHashes: z.record(z.string(), z.string()).optional(),
   lastEventId: z.string().min(1).optional(),
@@ -36,10 +42,15 @@ export const handoffRecordSchema = z.object({
 export type HandoffStateRecord = z.infer<typeof handoffRecordSchema>
 
 export const handoffViewSchema = z.object({
-  mode: z.enum(['local', 'cloud']),
+  mode: z.enum(['local', 'cloud', 'cloud-workspace']),
   remoteSessionId: z.string().nullable(),
   cloudEnvironmentId: z.string().nullable(),
   cloudWorkspaceDir: z.string().nullable(),
+  workspaceKey: z.string().nullable(),
+  storageId: z.string().nullable(),
+  storagePrefix: z.string().nullable(),
+  syncEpoch: z.number().int().nonnegative().nullable(),
+  conflictCount: z.number().int().nonnegative().nullable(),
   fileCount: z.number().int().nonnegative().nullable(),
   updatedAt: z.string().nullable(),
 })
@@ -51,6 +62,11 @@ const DEFAULT_VIEW: HandoffProjectionView = Object.freeze({
   remoteSessionId: null,
   cloudEnvironmentId: null,
   cloudWorkspaceDir: null,
+  workspaceKey: null,
+  storageId: null,
+  storagePrefix: null,
+  syncEpoch: null,
+  conflictCount: null,
   fileCount: null,
   updatedAt: null,
 })
@@ -74,6 +90,11 @@ function toView(record: HandoffStateRecord | null): HandoffProjectionView {
     remoteSessionId: record.remoteSessionId ?? null,
     cloudEnvironmentId: record.cloudEnvironmentId ?? null,
     cloudWorkspaceDir: record.cloudWorkspaceDir ?? null,
+    workspaceKey: record.workspaceKey ?? null,
+    storageId: record.storageId ?? null,
+    storagePrefix: record.storagePrefix ?? null,
+    syncEpoch: record.syncEpoch ?? null,
+    conflictCount: record.conflictCount ?? null,
     fileCount: record.fileCount ?? null,
     updatedAt: record.updatedAt,
   }
@@ -99,7 +120,7 @@ export const handoffProjection = {
   },
 } satisfies ProjectionDefinition<'qoderCloudAgentsHandoff', HandoffStateRecord | null>
 
-/** Runtime helper reading and persisting the latest handoff state owned by `session.id`. */
+/** Runtime helper reading and persisting the latest handoff/cloud-workspace state owned by `session.id`. */
 export class HandoffTracker {
   private current: HandoffStateRecord | undefined
 
@@ -132,6 +153,10 @@ export class HandoffTracker {
 
   get isCloudMode(): boolean {
     return this.mode === 'cloud' && typeof this.current?.remoteSessionId === 'string'
+  }
+
+  get isCloudWorkspaceMode(): boolean {
+    return this.mode === 'cloud-workspace' && typeof this.current?.remoteSessionId === 'string'
   }
 
   async save(next: Omit<HandoffStateRecord, 'localSessionId' | 'updatedAt'> & { updatedAt?: string }): Promise<HandoffStateRecord> {

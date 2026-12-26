@@ -83,13 +83,13 @@
   </g>
   <text x="584" y="210" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">self_hosted 手脑分离会话</text>
 
-  <!-- Branch B: Cloud Sandbox / Chat -->
-  <rect x="760" y="130" width="320" height="94" rx="8" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.3"/>
-  <text x="920" y="152" font-size="12.5" fill="#6B7280" text-anchor="middle">合盖接力或纯联网问答</text>
+  <!-- Branch B: Cloud Workspace / Sandbox / Chat -->
+  <rect x="760" y="130" width="320" height="94" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="920" y="152" font-size="12.5" fill="#0F766E" text-anchor="middle">Agentic Storage 云工作区 · 接力 · Chat</text>
   <g transform="translate(920, 176) scale(0.76)">
     <use href="#arch-icon-server"/>
   </g>
-  <text x="920" y="210" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">cloud 托管沙箱 · Qoder Chat</text>
+  <text x="920" y="210" font-size="14.5" font-weight="600" fill="#1F2937" text-anchor="middle">云同步工作区 · 托管沙箱 · Qoder Chat</text>
 
   <!-- ==================== INTER-LAYER CONNECTORS ==================== -->
   <line x1="202" y1="250" x2="202" y2="278" stroke="#3B71CA" stroke-width="1.6" marker-end="url(#arch-arr-blue)"/>
@@ -118,7 +118,7 @@
   </g>
   <use href="#arch-icon-tree" x="488" y="360" stroke="#D98A4E"/>
   <text x="522" y="355" font-size="15.5" font-weight="600" fill="#1F2937">QoderCloudAgentLoop 内核驱动（本插件）</text>
-  <text x="522" y="377" font-size="13" fill="#6B7280">local__* 保留名双向编解码 · SHA-256 指纹步间热更 · 端云接力与幂等对账</text>
+  <text x="522" y="377" font-size="13" fill="#6B7280">local__* 编解码 · Agentic Storage 多会话双向同步 · 端云接力与幂等对账</text>
 
   <!-- Converging Connectors into Shared Host Runtime -->
   <path d="M 202 392 V 404 H 560" fill="none" stroke="#3B71CA" stroke-width="1.6"/>
@@ -144,8 +144,8 @@
   <text x="560" y="564" font-size="13" fill="#6B7280" text-anchor="middle">Plan 模式 · /goal · 本地 &amp; 内网 MCP · Skills</text>
 
   <use href="#arch-icon-server" x="900" y="512"/>
-  <text x="900" y="543" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">前端工作台与端云接力</text>
-  <text x="900" y="564" font-size="13" fill="#6B7280" text-anchor="middle">预设选模过滤 · 累计 Credits · 端云接力胶囊</text>
+  <text x="900" y="543" font-size="15" font-weight="600" fill="#1F2937" text-anchor="middle">前端工作台与云工作区管理</text>
+  <text x="900" y="564" font-size="13" fill="#6B7280" text-anchor="middle">云端工作区弹窗 · 云朵图标 · 端云接力胶囊</text>
 
   <!-- ==================== BOTTOM PERSISTENCE FOOTER ==================== -->
   <line x1="560" y1="600" x2="560" y2="626" stroke="#8E96A0" stroke-width="1.6" marker-end="url(#arch-arr-gray)"/>
