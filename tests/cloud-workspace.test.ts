@@ -406,6 +406,8 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     let activeAlphaTurns = 0
     let maxConcurrentAlphaTurns = 0
     let betaRanWhileAlphaActive = false
+    const alphaFirstEntered = Promise.withResolvers<void>()
+    const betaEnteredOrTimedOut = Promise.withResolvers<void>()
 
     const pushRemoteEvent = (sid: string, ev: Record<string, unknown>): string => {
       const id = `evt_${++evSeq}`
@@ -481,7 +483,8 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
           activeAlphaTurns++
           maxConcurrentAlphaTurns = Math.max(maxConcurrentAlphaTurns, activeAlphaTurns)
           executionTimeline.push(`start:${sid}`)
-          await sleep(45)
+          alphaFirstEntered.resolve()
+          await Promise.race([betaEnteredOrTimedOut.promise, sleep(120)])
 
           if (promptText.includes('生成汇总表')) {
             // Session Alpha-1 reads synced `data.txt` in /mnt/buckets/workspace and writes `summary.csv`
@@ -512,6 +515,7 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
         } else {
           // Workspace Beta runs concurrently without waiting for Workspace Alpha's write lease!
           if (activeAlphaTurns > 0) betaRanWhileAlphaActive = true
+          betaEnteredOrTimedOut.resolve()
           executionTimeline.push(`beta:${sid}`)
           const betaRaw = sharedStorage.readTextDirect(`${rec.prefix}data.txt`)
           sharedStorage.putDirect(`${rec.prefix}beta-out.txt`, `BETA_PROCESSED:${betaRaw?.trim()}\n`)
@@ -595,7 +599,7 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
       qAlpha1.followup(
         createUserMessage({ content: [{ type: 'text', text: '分析 data.txt 并生成汇总表' }], source: { kind: 'user' } }),
       )
-      await sleep(5)
+      await alphaFirstEntered.promise
       qAlpha2.followup(
         createUserMessage({ content: [{ type: 'text', text: '基于汇总表撰写报告' }], source: { kind: 'user' } }),
       )
@@ -1030,5 +1034,331 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     expect(openWorkspaceUi).toHaveBeenCalledWith('ws_opened_99', undefined, {
       agentPreset: CLOUD_WORKSPACE_PRESET_ID,
     })
+  })
+
+  it('distinguishes bound cloud workspaces from local workspaces: generates cloud icon CSS, suppresses handoff-to-cloud on cloud workspaces, and keeps handoff on local workspaces', async () => {
+    const stateDir = makeTempDir('dsh-stage3-bound-state-')
+    const mirrorRoot = makeTempDir('dsh-stage3-bound-mirror-')
+    const localRepoDir = makeTempDir('dsh-stage3-local-repo-')
+    const storage = new InMemoryAgenticStorage('stg_bound_pool')
+
+    const registeredWorkspaces: Array<{ id: string; path: string; title: string }> = [
+      { id: 'ws_local_repo', path: localRepoDir, title: 'local-git-repo' },
+    ]
+    const fakeWorkspaceRegistry = {
+      list: () => registeredWorkspaces,
+      create: async (path: string, title?: string) => {
+        const created = { id: `ws_cloud_${registeredWorkspaces.length}`, path, title: title ?? 'Cloud' }
+        registeredWorkspaces.push(created)
+        return created
+      },
+    }
+
+    const { CloudWorkspaceCatalogManager, executeHandoffCommand } = await import('../src/index.ts')
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => fakeWorkspaceRegistry,
+      stateStore,
+      mirrorRootDir: mirrorRoot,
+    })
+
+    const createdCloud = await catalog.openOrCreate({ name: 'cloud-only-ws', createIfMissing: true })
+    expect(stateStore.hasExplicitBinding(createdCloud.localPath)).toBe(true)
+    expect(stateStore.hasExplicitBinding(localRepoDir)).toBe(false)
+
+    // 1. boundWorkspaces() returns ONLY the cloud workspace, excluding localRepoDir
+    const bound = catalog.boundWorkspaces()
+    expect(bound.workspaceIds).toEqual([createdCloud.workspaceId])
+    expect(bound.workspaceIds).not.toContain('ws_local_repo')
+    expect(bound.localPaths).toContain(createdCloud.localPath)
+    expect(bound.localPaths).not.toContain(localRepoDir)
+
+    // 2. Cloud workspace icon CSS targets exact sidebar data-row-key and Hero workspace chip
+    vi.resetModules()
+    const load = vi.fn()
+    vi.stubGlobal('__ModuleLoader__', { load })
+    let buildCss!: (ids: Iterable<string>) => string
+    try {
+      const webMod = await import('../src/web.ts')
+      buildCss = webMod.buildCloudWorkspaceIconCss
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const cssText = buildCss(bound.workspaceIds)
+    expect(cssText).toContain(`[data-row-key="workspace:${createdCloud.workspaceId}"] > span:first-child::before`)
+    expect(cssText).not.toContain('ws_local_repo')
+    expect(cssText).toContain('[data-qoder-cloud-workspace-hero="true"][data-current-workspace-cloud="true"]')
+
+    // 3. Web HandoffControls hides "☁️ 转云端继续" when active session cwd is a bound cloud workspace,
+    //    even if preset momentarily reads 'qoder-local', while keeping "☁️ 转云端继续" for localRepoDir!
+    const entry = load.mock.calls[0]![0]
+    let currentMainCwd = createdCloud.localPath
+    const require = vi.fn((id: string) => {
+      if (id === 'react') {
+        return {
+          createElement: (_tag: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+            props: props ?? {},
+            text: children
+              .map(c =>
+                typeof c === 'string'
+                  ? c
+                  : typeof c === 'object' && c !== null && 'text' in c
+                    ? String((c as { text: unknown }).text)
+                    : '',
+              )
+              .join(' '),
+            children,
+          }),
+        }
+      }
+      throw new Error(`optional ${id}`)
+    })
+    const plugin = entry.factory(require)
+    const registered = new Map<string, (props: Record<string, unknown>) => unknown>()
+    const subInjects: Array<{ deps: readonly string[]; cb: (sub: Record<string, unknown>) => void }> = []
+    const mockApi = {
+      boundWorkspaces: vi.fn(async () => ({ ok: true as const, value: bound })),
+      list: vi.fn(async () => ({
+        ok: true as const,
+        value: { storageId: 'stg_bound_pool', poolName: 'dsh-workspaces', mirrorRootDir: mirrorRoot, items: [] },
+      })),
+      openOrCreate: vi.fn(),
+    }
+
+    plugin.apply({
+      effect: (fn: () => unknown) => {
+        fn()
+      },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: {
+              s1: { id: 's1', cwd: currentMainCwd, retainedBy: { mainView: 1 } },
+            },
+          }),
+          subscribe: () => () => {},
+        },
+        binding: () => undefined,
+      },
+      modelDirectories: { directoryFor: () => ({ store: { getSnapshot: () => ({ groups: [], failures: [], current: null, routable: null }), subscribe: () => () => {}, set: () => {} }, load: async () => ({ groups: [], failures: [], current: null, routable: null }) }) },
+      inject: (deps: readonly string[], cb: (sub: Record<string, unknown>) => void) => {
+        subInjects.push({ deps, cb })
+      },
+      remote: {
+        $mount: vi.fn(async () => async () => {}),
+        qoderCloudWorkspaces: mockApi,
+      },
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          registered.set(opts.id, comp)
+          return () => {}
+        },
+      },
+    })
+
+    // Trigger remote.qoderCloudWorkspaces injection callback if registered, or populate via list
+    const HeroComp = registered.get('qoder-cloud-agents-cloud-workspaces-hero')!
+    const HandoffControls = registered.get('qoder-cloud-agents-handoff')!
+
+    // Populate bound cache via boundWorkspaces refresh by invoking Hero modal open or sub-inject
+    for (const item of subInjects) {
+      if (item.deps.includes('remote')) {
+        item.cb({
+          remote: {
+            $mount: async () => async () => {},
+            qoderCloudWorkspaces: mockApi,
+          },
+          effect: (fn: () => unknown) => fn(),
+          inject: (_d: readonly string[], innerCb: (c: Record<string, unknown>) => void) =>
+            innerCb({
+              remote: { qoderCloudWorkspaces: mockApi },
+              effect: (fn: () => unknown) => fn(),
+            }),
+        })
+      }
+    }
+    // Wait for async refreshBoundWorkspaces()
+    await mockApi.boundWorkspaces()
+    // Also trigger via HeroComp render with useStateless fallback: invoke boundWorkspaces directly if zod wasn't loaded
+    const statefulCells: unknown[] = []
+    let cursor = 0
+    const requireWithState = vi.fn((id: string) => {
+      if (id === 'react') {
+        return {
+          createElement: (_tag: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+            props: props ?? {},
+            text: children
+              .map(c =>
+                typeof c === 'string'
+                  ? c
+                  : typeof c === 'object' && c !== null && 'text' in c
+                    ? String((c as { text: unknown }).text)
+                    : '',
+              )
+              .join(' '),
+            children,
+          }),
+          useState: <T>(init: T | (() => T)): [T, (v: T) => void] => {
+            const idx = cursor++
+            if (idx >= statefulCells.length) statefulCells.push(typeof init === 'function' ? (init as () => T)() : init)
+            return [statefulCells[idx] as T, (v: T) => { statefulCells[idx] = v }]
+          },
+          useEffect: (fn: () => void) => { fn() },
+        }
+      }
+      throw new Error(`optional ${id}`)
+    })
+    const plugin2 = entry.factory(requireWithState)
+    const reg2 = new Map<string, (props: Record<string, unknown>) => unknown>()
+    plugin2.apply({
+      effect: (fn: () => unknown) => { fn() },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: { s1: { id: 's1', cwd: currentMainCwd, retainedBy: { mainView: 1 } } },
+          }),
+          subscribe: () => () => {},
+        },
+        binding: () => undefined,
+      },
+      modelDirectories: { directoryFor: () => ({ store: { getSnapshot: () => ({ groups: [], failures: [], current: null, routable: null }), subscribe: () => () => {}, set: () => {} }, load: async () => ({ groups: [], failures: [], current: null, routable: null }) }) },
+      remote: {
+        $mount: vi.fn(async () => async () => {}),
+        qoderCloudWorkspaces: {
+          ...mockApi,
+          list: vi.fn(async () => ({
+            ok: true as const,
+            value: {
+              storageId: 'stg_bound_pool',
+              poolName: 'dsh-workspaces',
+              mirrorRootDir: mirrorRoot,
+              items: [
+                {
+                  workspaceKey: createdCloud.workspaceKey,
+                  displayTitle: createdCloud.displayTitle,
+                  storageId: 'stg_bound_pool',
+                  storagePrefix: createdCloud.storagePrefix,
+                  mounted: true,
+                  workspaceId: createdCloud.workspaceId,
+                  localPath: createdCloud.localPath,
+                  trackedFileCount: 0,
+                  lastSyncedAt: null,
+                },
+              ],
+            },
+          })),
+        },
+      },
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          reg2.set(opts.id, comp)
+          return () => {}
+        },
+      },
+    })
+    cursor = 0
+    const heroTree = reg2.get('qoder-cloud-agents-cloud-workspaces-hero')!({}) as {
+      children: Array<{ props: Record<string, unknown> }>
+    }
+    ;(heroTree.children[0]!.props.onClick as () => void)()
+    await sleep(10)
+
+    const Handoff2 = reg2.get('qoder-cloud-agents-handoff')!
+    // On bound cloud workspace (even with preset 'qoder-local'!): shows 云同步工作区, NEVER 转云端继续!
+    cursor = 10
+    const cloudWsNode = Handoff2({
+      useProjection: (k: string) => (k === 'agentPreset' ? 'qoder-local' : null),
+      inputActions: { setDraft: vi.fn(), submit: vi.fn() },
+    }) as { text: string }
+    expect(cloudWsNode.text).toContain('云同步工作区')
+    expect(cloudWsNode.text).not.toContain('转云端继续')
+
+    // Switch main-view session to localRepoDir -> immediately shows "☁️ 转云端继续"!
+    currentMainCwd = localRepoDir
+    cursor = 20
+    const localWsNode = Handoff2({
+      useProjection: (k: string) => (k === 'agentPreset' ? 'qoder-local' : null),
+      inputActions: { setDraft: vi.fn(), submit: vi.fn() },
+    }) as { text: string }
+    expect(localWsNode.text).toContain('转云端继续')
+    expect(localWsNode.text).not.toContain('云同步工作区')
+
+    // Suppress unused ref lint
+    expect(HeroComp).toBeDefined()
+    expect(HandoffControls).toBeDefined()
+
+    // 4. Backend auto-selects qoder-cloud-workspace preset on new blank sessions in a bound cloud workspace
+    //    (leaving pure local workspaces untouched) AND rejects /handoff cloud on bound cloud workspaces!
+    const selectedPresets: Array<{ sessionId: string; presetId: string }> = []
+    const rootCtx = new Context()
+    rootCtx.plugin(JsonlPersistence, { root: makeTempDir('dsh-stage3-persist-') })
+    rootCtx.plugin(PersistedSessionDataService)
+    rootCtx.plugin(SessionStore)
+    rootCtx.plugin(SessionProjectionRegistry)
+    rootCtx.plugin(LlmRuntime)
+    rootCtx.plugin(SystemPromptService, { personaPrefix: 'Test persona' })
+    rootCtx.plugin(ToolsService)
+    rootCtx.plugin(NativeToolRegistry)
+    rootCtx.plugin(AgentRegistry)
+    rootCtx.provide('agentPresets', {
+      composedPreset: () => 'qoder-local',
+      presetForSession: () => null,
+      select: async (agent: { id: string }, presetId: string) => {
+        selectedPresets.push({ sessionId: String(agent.id), presetId })
+        return presetId
+      },
+    })
+    rootCtx.plugin(QoderCloudAgentLoop, {
+      token: 'pat_test',
+      defaultModel: 'standard',
+      workspaceSyncStateDir: stateDir,
+      cloudWorkspacesMirrorDir: mirrorRoot,
+      enableWorkspaceWatch: false,
+      transport: {
+        agenticStorage: storage,
+        listModels: async () => [],
+      } as unknown as QoderCloudAgentsTransport,
+    })
+    await new Promise<void>(resolve => {
+      rootCtx.inject(['agentLoop', 'sessionPersistence'], () => {
+        resolve()
+      })
+    })
+    try {
+      const handle = await rootCtx.agents.create({
+        sessionId: brandString<SessionId>('sess_bound_cloud_1'),
+        meta: { cwd: createdCloud.localPath },
+        agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+      })
+      await rootCtx.agents.create({
+        sessionId: brandString<SessionId>('sess_pure_local_1'),
+        meta: { cwd: localRepoDir },
+        agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+      })
+      await sleep(10)
+
+      // Cloud workspace session auto-selected qoder-cloud-workspace; pure local session stayed on default!
+      expect(selectedPresets).toEqual([
+        { sessionId: 'sess_bound_cloud_1', presetId: CLOUD_WORKSPACE_PRESET_ID },
+      ])
+
+      const cloudAgent = handle.agent as QoderCloudAgent
+      expect(cloudAgent.isBoundCloudWorkspace).toBe(true)
+      expect(cloudAgent.executionMode).toBe('cloud-workspace')
+
+      const handoffRes = await executeHandoffCommand({
+        commandId: 'handoff',
+        agent: cloudAgent,
+        rawInput: 'cloud',
+        signal: new AbortController().signal,
+      })
+      expect(handoffRes.kind).toBe('error')
+      expect(handoffRes.text).toContain('本身就是云端工作区')
+    } finally {
+      await rootCtx.fiber.dispose()
+    }
   })
 })

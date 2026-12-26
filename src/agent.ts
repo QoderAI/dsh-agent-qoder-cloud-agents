@@ -307,12 +307,21 @@ export class QoderCloudAgent implements Agent {
     // Check for undelivered results even on native resume, without reopening a cloud session.
     this.delivery = new RemoteDelivery(session, this.deps.flush)
     this.handoff = new HandoffTracker(session, this.deps.flush)
-    if (isCloudWorkspacePreset(this.model.preset) || this.handoff.mode === 'cloud-workspace') {
+    if (
+      isCloudWorkspacePreset(this.model.preset) ||
+      this.handoff.mode === 'cloud-workspace' ||
+      this.isBoundCloudWorkspace
+    ) {
       this.ensureWorkspaceCoordinator()
     }
     this.scope.ctx.effect(() => () => {
       this.workspaceCoordinator?.detachSession(String(this.id))
     }, 'qoderCloudAgent.workspaceCoordinator()')
+  }
+
+  /** Whether this session's `cwd` is an explicitly bound Cloud Workspace (`_bindings.json`). */
+  get isBoundCloudWorkspace(): boolean {
+    return Boolean(this.deps.workspaceCoordinators?.hasExplicitCloudBinding(this.session.header.cwd))
   }
 
   private ensureWorkspaceCoordinator(): CloudWorkspaceCoordinator {
@@ -383,7 +392,11 @@ export class QoderCloudAgent implements Agent {
     }
     const binding = await coordinator.ensureBinding(signal)
     const sync = await coordinator.syncNow(direction, signal, false)
-    if (isCloudWorkspacePreset(this.model.preset) || this.handoff.mode === 'cloud-workspace') {
+    if (
+      isCloudWorkspacePreset(this.model.preset) ||
+      this.handoff.mode === 'cloud-workspace' ||
+      this.isBoundCloudWorkspace
+    ) {
       await this.handoff.save({
         mode: 'cloud-workspace',
         ...(this.remoteSessionId ? { remoteSessionId: this.remoteSessionId } : {}),
@@ -445,7 +458,11 @@ export class QoderCloudAgent implements Agent {
   }
 
   get executionMode(): HandoffExecutionMode {
-    return this.handoff.mode
+    if (this.handoff.state !== undefined) return this.handoff.mode
+    if (this.isBoundCloudWorkspace || isCloudWorkspacePreset(this.model.preset)) {
+      return 'cloud-workspace'
+    }
+    return 'local'
   }
 
   get handoffState(): HandoffStateRecord | undefined {
@@ -458,6 +475,15 @@ export class QoderCloudAgent implements Agent {
    * even after the laptop lid closes.
    */
   async handoffToCloud(signal: AbortSignal): Promise<HandoffToCloudOutcome> {
+    if (
+      this.isBoundCloudWorkspace ||
+      isCloudWorkspacePreset(this.model.preset) ||
+      this.handoff.isCloudWorkspaceMode
+    ) {
+      throw new Error(
+        '当前工作区本身就是云端工作区（文件已托管在 Agentic Storage /mnt/buckets/workspace 并自动双向同步），无需执行「转云端继续」，直接发消息即可在云端运行。',
+      )
+    }
     if (this.model.preset !== 'qoder-local') {
       throw new Error('端云接力仅适用于「Qoder 本地工作区 (qoder-local)」预设会话。')
     }
@@ -1100,7 +1126,10 @@ export class QoderCloudAgent implements Agent {
     signal.throwIfAborted()
 
     const { assembly, webOnly } = decision
-    const cloudWorkspace = !webOnly && isCloudWorkspacePreset(this.phase.preset)
+    const cloudWorkspace =
+      !webOnly &&
+      (isCloudWorkspacePreset(this.phase.preset) ||
+        (this.isBoundCloudWorkspace && this.phase.preset !== 'qoder-cloud'))
     if (cloudWorkspace) {
       const coordinator = this.ensureWorkspaceCoordinator()
       const leased = await coordinator.withTurnWriteLease(String(this.id), signal, (preSync, binding) =>

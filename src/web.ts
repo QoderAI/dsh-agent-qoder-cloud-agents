@@ -1,6 +1,7 @@
 import type { z as ZodNamespace } from 'zod'
 import {
   createQoderCloudWorkspacesRemoteInfo,
+  type BoundCloudWorkspacesResult,
   type CloudWorkspaceCatalogEntry,
   type CloudWorkspaceCatalogResult,
   type OpenCloudWorkspaceInput,
@@ -20,6 +21,34 @@ const handoffSlotId = 'qoder-cloud-agents-handoff'
 const handoffHeaderSlotId = 'qoder-cloud-agents-handoff-header'
 const cloudWorkspaceHeroSlotId = 'qoder-cloud-agents-cloud-workspaces-hero'
 const cloudWorkspaceSidebarSlotId = 'qoder-cloud-agents-cloud-workspaces-sidebar'
+const cloudWorkspaceIconStyleId = 'qoder-cloud-workspace-icons'
+
+const CLOUD_WORKSPACE_ICON_DATA_URI =
+  `url("data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M4.55 12.25h6.95a2.75 2.75 0 0 0 .32-5.48A3.85 3.85 0 0 0 4.35 5.6a3.35 3.35 0 0 0 .2 6.65Z" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  )}")`
+
+export function buildCloudWorkspaceIconCss(workspaceIds: Iterable<string>): string {
+  const ids = [...new Set(workspaceIds)].filter(Boolean)
+  const rules: string[] = [
+    `:root { --qoder-cloud-ws-icon: ${CLOUD_WORKSPACE_ICON_DATA_URI}; }`,
+    `div:has(> div [data-qoder-cloud-workspace-hero="true"][data-current-workspace-cloud="true"]) > button[aria-haspopup="menu"]:first-child > svg:first-child { display: none !important; }`,
+    `div:has(> div [data-qoder-cloud-workspace-hero="true"][data-current-workspace-cloud="true"]) > button[aria-haspopup="menu"]:first-child::before { content: ""; flex: none; display: inline-block; width: 16px; height: 16px; background-color: #0D9488; -webkit-mask: var(--qoder-cloud-ws-icon) no-repeat center / 16px 16px; mask: var(--qoder-cloud-ws-icon) no-repeat center / 16px 16px; }`,
+  ]
+  if (ids.length > 0) {
+    const hideFolderSelectors = ids
+      .map(id => `[data-row-key="workspace:${id.replace(/["\\]/g, '\\$&')}"] > span:first-child > svg`)
+      .join(',\n')
+    const cloudPseudoSelectors = ids
+      .map(id => `[data-row-key="workspace:${id.replace(/["\\]/g, '\\$&')}"] > span:first-child::before`)
+      .join(',\n')
+    rules.push(`${hideFolderSelectors} { display: none !important; }`)
+    rules.push(
+      `${cloudPseudoSelectors} { content: ""; flex: none; display: inline-block; width: 16px; height: 16px; background-color: #0D9488; -webkit-mask: var(--qoder-cloud-ws-icon) no-repeat center / 16px 16px; mask: var(--qoder-cloud-ws-icon) no-repeat center / 16px 16px; }`,
+    )
+  }
+  return rules.join('\n')
+}
 
 interface HandoffView {
   readonly mode: 'local' | 'cloud' | 'cloud-workspace'
@@ -70,6 +99,7 @@ type RemoteEnvelope<T> =
   | T
 
 interface MountedCloudWorkspacesApi {
+  boundWorkspaces?(signal?: AbortSignal): Promise<RemoteEnvelope<BoundCloudWorkspacesResult>>
   list(signal?: AbortSignal): Promise<RemoteEnvelope<CloudWorkspaceCatalogResult>>
   openOrCreate(
     input: OpenCloudWorkspaceInput,
@@ -77,9 +107,14 @@ interface MountedCloudWorkspacesApi {
   ): Promise<RemoteEnvelope<OpenCloudWorkspaceResult>>
 }
 
+interface ClientAgentPresetsApi {
+  select(sessionId: string, agentPreset: string): Promise<unknown>
+}
+
 interface ClientRemoteCarrier {
   $mount(contribution: unknown): Promise<() => Promise<void>>
   qoderCloudWorkspaces?: MountedCloudWorkspacesApi
+  agentPresets?: ClientAgentPresetsApi
 }
 
 interface UiWorkspaceServiceLike {
@@ -131,7 +166,125 @@ function factory(require: BrowserRequire) {
   }
 
   let getCloudWorkspacesApi: (() => MountedCloudWorkspacesApi | undefined) = () => undefined
+  let getAgentPresetsApi: (() => ClientAgentPresetsApi | undefined) = () => undefined
   let getUiWorkspace: (() => UiWorkspaceServiceLike | undefined) = () => undefined
+  let getMainViewSessionInfo: (
+    () => { readonly id: string; readonly cwd?: string; readonly blank?: boolean } | undefined
+  ) = () => undefined
+
+  const boundWorkspaceIds = new Set<string>()
+  const boundLocalPaths = new Set<string>()
+  const autoPromotedBlankSessions = new Set<string>()
+  const boundListeners = new Set<() => void>()
+  let boundVersion = 0
+
+  const syncIconStylesheet = () => {
+    const doc = (
+      globalThis as {
+        document?: {
+          head?: { appendChild(node: unknown): void }
+          getElementById?(id: string): { textContent: string | null; remove?(): void } | null
+          createElement?(tag: string): { id: string; textContent: string | null; setAttribute?(k: string, v: string): void }
+        }
+      }
+    ).document
+    if (!doc?.head || !doc.createElement || !doc.getElementById) return
+    let styleEl = doc.getElementById(cloudWorkspaceIconStyleId)
+    if (!styleEl) {
+      const created = doc.createElement('style')
+      created.id = cloudWorkspaceIconStyleId
+      created.setAttribute?.('data-qoder-cloud-workspace-icons', 'true')
+      doc.head.appendChild(created)
+      styleEl = created
+    }
+    styleEl.textContent = buildCloudWorkspaceIconCss(boundWorkspaceIds)
+  }
+
+  const recordBoundWorkspaces = (ids: Iterable<string>, paths: Iterable<string>) => {
+    let changed = false
+    for (const id of ids) {
+      if (id && !boundWorkspaceIds.has(id)) {
+        boundWorkspaceIds.add(id)
+        changed = true
+      }
+    }
+    for (const p of paths) {
+      if (p && !boundLocalPaths.has(p)) {
+        boundLocalPaths.add(p)
+        changed = true
+      }
+    }
+    if (changed) {
+      boundVersion++
+      syncIconStylesheet()
+      for (const listener of [...boundListeners]) listener()
+    } else {
+      syncIconStylesheet()
+    }
+  }
+
+  const replaceBoundWorkspaces = (result: BoundCloudWorkspacesResult) => {
+    const nextIds = new Set(result.workspaceIds.filter(Boolean))
+    const nextPaths = new Set(result.localPaths.filter(Boolean))
+    let changed =
+      nextIds.size !== boundWorkspaceIds.size || nextPaths.size !== boundLocalPaths.size
+    if (!changed) {
+      for (const id of nextIds) if (!boundWorkspaceIds.has(id)) changed = true
+      for (const p of nextPaths) if (!boundLocalPaths.has(p)) changed = true
+    }
+    boundWorkspaceIds.clear()
+    for (const id of nextIds) boundWorkspaceIds.add(id)
+    boundLocalPaths.clear()
+    for (const p of nextPaths) boundLocalPaths.add(p)
+    syncIconStylesheet()
+    if (changed) {
+      boundVersion++
+      for (const listener of [...boundListeners]) listener()
+    }
+  }
+
+  const refreshBoundWorkspaces = async () => {
+    const api = getCloudWorkspacesApi()
+    if (!api || typeof api.boundWorkspaces !== 'function') return
+    try {
+      const res = unwrapRemoteEnvelope(await api.boundWorkspaces())
+      replaceBoundWorkspaces(res)
+    } catch {
+      // Best-effort icon sync; never disrupt active UI interactions.
+    }
+  }
+
+  const useBoundCloudWorkspaceVersion = () => {
+    if (!react.useState || !react.useEffect) return boundVersion
+    const [ver, setVer] = react.useState(boundVersion)
+    react.useEffect(() => {
+      const notify = () => setVer(boundVersion)
+      boundListeners.add(notify)
+      return () => {
+        boundListeners.delete(notify)
+      }
+    }, [])
+    return ver
+  }
+
+  const isCurrentSessionBoundCloud = (): boolean => {
+    const info = getMainViewSessionInfo()
+    return Boolean(info?.cwd && boundLocalPaths.has(info.cwd))
+  }
+
+  const maybeAutoPromoteBlankCloudWorkspacePreset = (currentPreset: string | null | undefined) => {
+    if (isCloudWorkspacePreset(currentPreset ?? undefined)) return
+    const info = getMainViewSessionInfo()
+    if (!info || info.blank !== true || !info.cwd || !boundLocalPaths.has(info.cwd)) return
+    if (currentPreset && currentPreset !== 'qoder-local') return
+    if (autoPromotedBlankSessions.has(info.id)) return
+    const presetsApi = getAgentPresetsApi()
+    if (!presetsApi || typeof presetsApi.select !== 'function') return
+    autoPromotedBlankSessions.add(info.id)
+    void presetsApi.select(info.id, CLOUD_WORKSPACE_PRESET_ID).catch(() => {
+      autoPromotedBlankSessions.delete(info.id)
+    })
+  }
 
   function Credits({ useProjection }: DockProps) {
     const preset = useProjection('agentPreset')
@@ -177,12 +330,16 @@ function factory(require: BrowserRequire) {
   }
 
   function HandoffControls(props: DockProps) {
+    useBoundCloudWorkspaceVersion()
     const preset = props.useProjection('agentPreset')
     const handoff = props.useProjection('qoderCloudAgentsHandoff')
     const inputSlice = props.useInput ? props.useInput(s => ({ draft: s.draft, phase: s.phase })) : { draft: '', phase: 'plain' }
     const agentStatus = props.useConversation ? props.useConversation(s => s.status ?? 'idle') : 'idle'
 
-    const inCloudWorkspace = isCloudWorkspacePreset(preset) || handoff?.mode === 'cloud-workspace'
+    const inCloudWorkspace =
+      isCloudWorkspacePreset(preset) ||
+      handoff?.mode === 'cloud-workspace' ||
+      isCurrentSessionBoundCloud()
     if ((!inCloudWorkspace && preset !== 'qoder-local' && handoff?.mode !== 'cloud') || !props.inputActions) {
       return null
     }
@@ -786,6 +943,10 @@ function factory(require: BrowserRequire) {
       try {
         const result = unwrapRemoteEnvelope(await api.list())
         setCatalog(result)
+        recordBoundWorkspaces(
+          result.items.map(i => i.workspaceId ?? '').filter(Boolean),
+          result.items.map(i => i.localPath ?? '').filter(Boolean),
+        )
       } catch (err: unknown) {
         setErrorText(err instanceof Error ? err.message : String(err))
       } finally {
@@ -799,6 +960,11 @@ function factory(require: BrowserRequire) {
     }
 
     const navigateToOpenedWorkspace = async (opened: OpenCloudWorkspaceResult) => {
+      recordBoundWorkspaces(
+        opened.workspaceId ? [opened.workspaceId] : [],
+        [opened.localPath],
+      )
+      void refreshBoundWorkspaces()
       const uiWs = getUiWorkspace()
       if (uiWs && opened.workspaceId) {
         await uiWs.openWorkspace(opened.workspaceId, undefined, {
@@ -881,12 +1047,23 @@ function factory(require: BrowserRequire) {
     }
   }
 
-  function HeroCloudWorkspaceOption() {
+  function HeroCloudWorkspaceOption(props: Partial<DockProps>) {
+    useBoundCloudWorkspaceVersion()
+    const preset = props.useProjection ? props.useProjection('agentPreset') : undefined
+    const handoff = props.useProjection ? props.useProjection('qoderCloudAgentsHandoff') : undefined
+    const isCloudWs =
+      isCloudWorkspacePreset(preset ?? undefined) ||
+      handoff?.mode === 'cloud-workspace' ||
+      isCurrentSessionBoundCloud()
+    if (isCloudWs) {
+      maybeAutoPromoteBlankCloudWorkspacePreset(preset)
+    }
     const ctl = useCloudWorkspaceDialogController()
     return h(
       'span',
       {
         'data-qoder-cloud-workspace-hero': 'true',
+        'data-current-workspace-cloud': isCloudWs ? 'true' : 'false',
         style: { display: 'inline-flex', alignItems: 'center' },
       },
       h(
@@ -991,7 +1168,34 @@ function factory(require: BrowserRequire) {
       applyModelPicker(ctx)
 
       let injectedCloudWorkspacesApi: MountedCloudWorkspacesApi | undefined
+      let injectedAgentPresetsApi: ClientAgentPresetsApi | undefined
       let injectedUiWorkspace: UiWorkspaceServiceLike | undefined
+
+      getMainViewSessionInfo = () => {
+        const snapshot = (
+          ctx.sessions?.list as
+            | {
+                getSnapshot?: () => {
+                  byId?: Record<
+                    string,
+                    { id?: string; cwd?: string; blank?: boolean; retainedBy?: { mainView?: number } }
+                  >
+                }
+              }
+            | undefined
+        )?.getSnapshot?.()
+        if (!snapshot?.byId) return undefined
+        for (const [key, row] of Object.entries(snapshot.byId)) {
+          if ((row.retainedBy?.mainView ?? 0) > 0) {
+            return {
+              id: row.id ?? key,
+              ...(typeof row.cwd === 'string' && row.cwd ? { cwd: row.cwd } : {}),
+              ...(typeof row.blank === 'boolean' ? { blank: row.blank } : {}),
+            }
+          }
+        }
+        return undefined
+      }
 
       getCloudWorkspacesApi = () => {
         if (injectedCloudWorkspacesApi) return injectedCloudWorkspacesApi
@@ -1000,17 +1204,55 @@ function factory(require: BrowserRequire) {
         }
         return ctx.remote?.qoderCloudWorkspaces
       }
+      getAgentPresetsApi = () => {
+        if (injectedAgentPresetsApi) return injectedAgentPresetsApi
+        if (ctx.get) {
+          return ctx.get('remote.agentPresets') as ClientAgentPresetsApi | undefined
+        }
+        return ctx.remote?.agentPresets
+      }
       getUiWorkspace = () =>
         injectedUiWorkspace ??
         ((ctx.get ? (ctx.get('uiWorkspace') as UiWorkspaceServiceLike | undefined) : undefined) ?? ctx.uiWorkspace)
 
+      ctx.effect(() => {
+        syncIconStylesheet()
+        return () => {
+          const doc = (
+            globalThis as {
+              document?: { getElementById?(id: string): { remove?(): void } | null }
+            }
+          ).document
+          doc?.getElementById?.(cloudWorkspaceIconStyleId)?.remove?.()
+        }
+      }, 'qoderCloudWorkspaces: icon stylesheet')
+
       if (typeof ctx.inject === 'function') {
+        ctx.inject(['workspaces'], wsStoreCtx => {
+          const workspacesSvc = wsStoreCtx.workspaces as
+            | { list?: { subscribe?: (cb: () => void) => () => void } }
+            | undefined
+          const subscribe = workspacesSvc?.list?.subscribe
+          if (typeof subscribe !== 'function') return
+          const wsListEffect = (wsStoreCtx as { effect?: typeof ctx.effect }).effect ?? ctx.effect
+          wsListEffect(() => subscribe.call(workspacesSvc!.list, () => { void refreshBoundWorkspaces() }), 'qoderCloudWorkspaces: watch workspaces list')
+        })
+
         ctx.inject(['uiWorkspace'], wsCtx => {
           injectedUiWorkspace = wsCtx.uiWorkspace as UiWorkspaceServiceLike | undefined
           const wsEffect = (wsCtx as { effect?: typeof ctx.effect }).effect ?? ctx.effect
           wsEffect(() => () => {
             injectedUiWorkspace = undefined
           }, 'qoderCloudWorkspaces: uiWorkspace ref')
+        })
+
+        ctx.inject(['remote.agentPresets'], presetCtx => {
+          const presetRemote = presetCtx.remote as ClientRemoteCarrier | undefined
+          injectedAgentPresetsApi = presetRemote?.agentPresets
+          const presetEffect = (presetCtx as { effect?: typeof ctx.effect }).effect ?? ctx.effect
+          presetEffect(() => () => {
+            injectedAgentPresetsApi = undefined
+          }, 'qoderCloudWorkspaces: agentPresets ref')
         })
 
         if (zodModule?.z) {
@@ -1034,6 +1276,7 @@ function factory(require: BrowserRequire) {
             subInject?.(['remote.qoderCloudWorkspaces'], apiCtx => {
               const apiRemote = apiCtx.remote as ClientRemoteCarrier | undefined
               injectedCloudWorkspacesApi = apiRemote?.qoderCloudWorkspaces
+              void refreshBoundWorkspaces()
               const apiEffect = (apiCtx as { effect?: typeof ctx.effect }).effect ?? subEffect
               apiEffect(() => () => {
                 injectedCloudWorkspacesApi = undefined

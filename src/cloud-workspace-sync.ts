@@ -273,6 +273,18 @@ export class WorkspaceSyncStateStore {
     return loadBindingsFromDirSync(this.stateDir)
   }
 
+  hasExplicitBinding(cwd?: string): boolean {
+    const trimmed = cwd?.trim()
+    if (!trimmed) return false
+    let canonicalCwd: string
+    try {
+      canonicalCwd = realpathSync(trimmed)
+    } catch {
+      canonicalCwd = resolve(trimmed)
+    }
+    return Object.hasOwn(this.loadBindingsSync(), canonicalCwd)
+  }
+
   findCwdForWorkspaceKey(workspaceKey: string): string | undefined {
     const bindings = this.loadBindingsSync()
     for (const [cwd, record] of Object.entries(bindings)) {
@@ -1222,6 +1234,10 @@ export class CloudWorkspaceCoordinatorRegistry {
 
   resolveIdentity(cwd?: string): CloudWorkspaceIdentity {
     return deriveCloudWorkspaceIdentity(cwd, { stateDir: this.stateStore.stateDir })
+  }
+
+  hasExplicitCloudBinding(cwd?: string): boolean {
+    return this.stateStore.hasExplicitBinding(cwd)
   }
 
   getOrCreate(

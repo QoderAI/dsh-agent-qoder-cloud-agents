@@ -89,6 +89,7 @@ import {
   QoderCloudWorkspacesRemoteService,
   defaultCloudWorkspacesMirrorRoot,
   normalizeCloudWorkspaceName,
+  type BoundCloudWorkspacesResult,
   type CloudWorkspaceCatalogEntry,
   type CloudWorkspaceCatalogResult,
   type HostWorkspaceEntityLike,
@@ -192,6 +193,7 @@ export {
   QoderCloudWorkspacesRemoteService,
   defaultCloudWorkspacesMirrorRoot,
   normalizeCloudWorkspaceName,
+  type BoundCloudWorkspacesResult,
   type CloudWorkspaceCatalogEntry,
   type CloudWorkspaceCatalogResult,
   type HostWorkspaceEntityLike,
@@ -1005,6 +1007,49 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
           assertLive()
           setupCommit?.commit()
           assertLive()
+          // Auto-promote newly minted blank sessions inside an explicitly bound Cloud Workspace
+          // (`_bindings.json`) from the global default (`qoder-local`) to `qoder-cloud-workspace`
+          // BEFORE publication so `POST /api/session/create` returns `qoder-cloud-workspace` directly.
+          let deferPresetSelectToMicrotask = false
+          if (
+            !restoring &&
+            this.workspaceCoordinators.hasExplicitCloudBinding(session.header.cwd)
+          ) {
+            const agentPresets = (
+              loopCtx as unknown as {
+                get(key: 'agentPresets'):
+                  | {
+                      readonly defaultId?: string
+                      presetForSession(s: Session): string | null
+                      recompose?(ctx: Context, presetId: string): Promise<{ readonly id: string }>
+                      select?(a: Agent, presetId: string): Promise<string>
+                    }
+                  | undefined
+              }
+            ).get('agentPresets')
+            if (agentPresets) {
+              const currentPreset = agentPresets.presetForSession(session)
+              const defaultPreset = agentPresets.defaultId ?? 'qoder-local'
+              if (
+                currentPreset !== CLOUD_WORKSPACE_PRESET_ID &&
+                (currentPreset === null || currentPreset === defaultPreset)
+              ) {
+                if (typeof agentPresets.recompose === 'function') {
+                  await raceAbort(
+                    agentPresets.recompose(agent.ctx, CLOUD_WORKSPACE_PRESET_ID),
+                    abort.signal,
+                    id,
+                  )
+                  assertLive()
+                  session.append('agent-preset/selected', {
+                    agentPreset: CLOUD_WORKSPACE_PRESET_ID,
+                  })
+                } else if (typeof agentPresets.select === 'function') {
+                  deferPresetSelectToMicrotask = true
+                }
+              }
+            }
+          }
           if (restoring) agent.model.finishRestore()
           agent.model.sync()
           detachAgent = loopCtx.agents.enter(agent)
@@ -1012,6 +1057,25 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
           assertLive()
           ready = true
           callerSignal?.removeEventListener('abort', onCallerAbort)
+
+          if (deferPresetSelectToMicrotask) {
+            const agentPresets = (
+              loopCtx as unknown as {
+                get(key: 'agentPresets'):
+                  | {
+                      select?(a: Agent, presetId: string): Promise<string>
+                    }
+                  | undefined
+              }
+            ).get('agentPresets')
+            if (agentPresets?.select) {
+              queueMicrotask(() => {
+                if (abort.signal.aborted || !this.ownership.isActive()) return
+                void agentPresets.select!(agent, CLOUD_WORKSPACE_PRESET_ID).catch(() => {})
+              })
+            }
+          }
+
           return { agent, dispose }
         } catch (error: unknown) {
           agent.cancel({ kind: 'disposed' }, { keepInbox: true })

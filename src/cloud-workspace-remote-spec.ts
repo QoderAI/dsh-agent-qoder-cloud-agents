@@ -50,6 +50,11 @@ export interface OpenCloudWorkspaceResult {
   readonly createdNew: boolean
 }
 
+export interface BoundCloudWorkspacesResult {
+  readonly workspaceIds: readonly string[]
+  readonly localPaths: readonly string[]
+}
+
 interface CodecSpec {
   readonly mode: 'strict'
   readonly typeSymbol: string
@@ -183,7 +188,27 @@ export function createQoderCloudWorkspacesRemoteInfo(zod: typeof ZodNamespace): 
       createdNew: zod.boolean(),
     }))
 
+  let boundResultSchema: unknown
+  const getBoundResultSchema = () =>
+    (boundResultSchema ??= zod.object({
+      workspaceIds: zod.array(zod.string()),
+      localPaths: zod.array(zod.string()),
+    }))
+
   const specMethods: Record<string, MethodSpec> = {
+    [`${QODER_CLOUD_WORKSPACES_NAMESPACE}/boundWorkspaces`]: {
+      service: QODER_CLOUD_WORKSPACES_NAMESPACE,
+      description: 'Return locally bound cloud workspace IDs and canonical local paths with zero network calls.',
+      invocation: { kind: 'direct' },
+      parameters: [],
+      cancellation: { parameter: 'signal' },
+      result: {
+        mode: 'strict',
+        typeSymbol: `${QODER_CLOUD_WORKSPACES_PACKAGE}#BoundCloudWorkspacesResult`,
+        create: getBoundResultSchema,
+        jsonSchema: { type: 'object' },
+      },
+    },
     [`${QODER_CLOUD_WORKSPACES_NAMESPACE}/list`]: {
       service: QODER_CLOUD_WORKSPACES_NAMESPACE,
       description: 'List cloud workspaces in the user Agentic Storage pool and annotate local DSH mounts.',

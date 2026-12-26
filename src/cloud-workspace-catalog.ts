@@ -29,6 +29,7 @@ import {
 import {
   QODER_CLOUD_WORKSPACES_NAMESPACE,
   createQoderCloudWorkspacesHostContribution,
+  type BoundCloudWorkspacesResult,
   type CloudWorkspaceCatalogEntry,
   type CloudWorkspaceCatalogResult,
   type OpenCloudWorkspaceInput,
@@ -37,6 +38,7 @@ import {
 import { sha256Hex } from './handoff-workspace.ts'
 
 export type {
+  BoundCloudWorkspacesResult,
   CloudWorkspaceCatalogEntry,
   CloudWorkspaceCatalogResult,
   OpenCloudWorkspaceInput,
@@ -130,6 +132,44 @@ export class CloudWorkspaceCatalogManager {
 
   constructor(private readonly deps: CloudWorkspaceCatalogDeps) {
     this.mirrorRootDir = resolve(deps.mirrorRootDir ?? defaultCloudWorkspacesMirrorRoot())
+  }
+
+  /**
+   * Synchronously inspect locally bound cloud workspaces (`_bindings.json` + `workspaceRegistry`)
+   * with zero remote HTTP requests so sidebar & Hero cloud icons render instantaneously.
+   */
+  boundWorkspaces(): BoundCloudWorkspacesResult {
+    const bindings = this.deps.stateStore.loadBindingsSync()
+    const boundPathSet = new Set<string>()
+    for (const rawPath of Object.keys(bindings)) {
+      boundPathSet.add(rawPath)
+      try {
+        boundPathSet.add(realpathSync(rawPath))
+      } catch {
+        boundPathSet.add(resolve(rawPath))
+      }
+    }
+    const workspaceIds: string[] = []
+    const registry = this.deps.getWorkspaceRegistry()
+    if (registry) {
+      for (const ws of registry.list()) {
+        let canonical = ws.path
+        try {
+          canonical = realpathSync(ws.path)
+        } catch {
+          canonical = resolve(ws.path)
+        }
+        if (boundPathSet.has(ws.path) || boundPathSet.has(canonical)) {
+          workspaceIds.push(String(ws.id))
+          boundPathSet.add(ws.path)
+          boundPathSet.add(canonical)
+        }
+      }
+    }
+    return {
+      workspaceIds,
+      localPaths: [...boundPathSet],
+    }
   }
 
   private async listRemoteWorkspaceDirectories(
@@ -423,6 +463,11 @@ export class QoderCloudWorkspacesRemoteService extends Service {
     }
   }
 
+  async boundWorkspaces(signal?: AbortSignal): Promise<BoundCloudWorkspacesResult> {
+    signal?.throwIfAborted()
+    return this.catalog.boundWorkspaces()
+  }
+
   async list(signal?: AbortSignal): Promise<CloudWorkspaceCatalogResult> {
     return this.catalog.list(signal)
   }
@@ -437,6 +482,7 @@ Object.defineProperty(QoderCloudWorkspacesRemoteService.prototype, REMOTE_METHOD
   value: Object.freeze({
     version: 1,
     methods: Object.freeze([
+      Object.freeze({ method: 'boundWorkspaces', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'list', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'openOrCreate', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
