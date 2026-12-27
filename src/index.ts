@@ -190,17 +190,52 @@ export {
 } from './cloud-workspace-sync.ts'
 export {
   CloudWorkspaceCatalogManager,
+  MAX_CLOUD_WORKSPACE_ONLINE_EDIT_BYTES,
   QoderCloudWorkspacesRemoteService,
   defaultCloudWorkspacesMirrorRoot,
   normalizeCloudWorkspaceName,
   type BoundCloudWorkspacesResult,
   type CloudWorkspaceCatalogEntry,
   type CloudWorkspaceCatalogResult,
+  type CloudWorkspaceFileNode,
+  type CloudWorkspaceSkillItemView,
+  type DeleteCloudWorkspaceFileInput,
+  type DeleteCloudWorkspaceFileResult,
+  type HostSkillCandidateView,
   type HostWorkspaceEntityLike,
   type HostWorkspaceRegistryLike,
+  type ImportCloudWorkspaceSkillInput,
+  type ImportCloudWorkspaceSkillResult,
+  type ListCloudWorkspaceDirectoryInput,
+  type ListCloudWorkspaceDirectoryResult,
+  type ListCloudWorkspaceSkillsInput,
+  type ListCloudWorkspaceSkillsResult,
   type OpenCloudWorkspaceInput,
   type OpenCloudWorkspaceResult,
+  type ReadCloudWorkspaceFileInput,
+  type ReadCloudWorkspaceFileResult,
+  type WriteCloudWorkspaceFileInput,
+  type WriteCloudWorkspaceFileResult,
 } from './cloud-workspace-catalog.ts'
+export {
+  MAX_CLOUD_WORKSPACE_INSTRUCTIONS_BYTES,
+  MAX_CLOUD_WORKSPACE_PROMPT_SUPPLEMENT_BYTES,
+  MAX_CLOUD_WORKSPACE_SKILL_DESCRIPTION_CHARS,
+  discoverCloudWorkspaceContextFromLocal,
+  discoverCloudWorkspaceContextFromStorage,
+  formatCloudWorkspacePromptSupplement,
+  importHostSkillToCloudWorkspace,
+  listHostGlobalSkills,
+  parseSkillFrontmatter,
+  type CloudWorkspaceSkillSource,
+  type CloudWorkspaceSkillSummary,
+  type DiscoveredCloudWorkspaceContext,
+  type HostGlobalSkillSummary,
+  type HostSkillRootsOptions,
+  type ImportHostSkillOptions,
+  type ImportHostSkillOutcome,
+  type ParsedSkillFrontmatter,
+} from './cloud-workspace-skills.ts'
 export {
   automaticModel,
   matchCatalogModel,
@@ -218,6 +253,7 @@ export {
 } from './client.ts'
 export {
   QoderCloudAgent,
+  buildCloudWorkspaceSystemPrompt,
   type CloudWorkspaceStatusView,
   type CloudWorkspaceSyncOutcome,
   type HandoffSyncOutcome,
@@ -564,6 +600,9 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
           }
         ).get('workspaceRegistry'),
       stateStore: this.workspaceCoordinators.stateStore,
+      onExternalMutation: workspaceKey => {
+        this.workspaceCoordinators.notifyExternalMutation(workspaceKey)
+      },
       ...(cloudWorkspacesMirrorDir ? { mirrorRootDir: cloudWorkspacesMirrorDir } : {}),
     })
     this.config = {
@@ -1027,7 +1066,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
                   | undefined
               }
             ).get('agentPresets')
-            if (agentPresets) {
+            if (agentPresets && typeof agentPresets.presetForSession === 'function') {
               const currentPreset = agentPresets.presetForSession(session)
               const defaultPreset = agentPresets.defaultId ?? 'qoder-local'
               if (

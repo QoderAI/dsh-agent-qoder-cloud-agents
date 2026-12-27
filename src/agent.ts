@@ -71,6 +71,11 @@ import {
   type CloudWorkspaceSyncSummary,
   type SyncDirection,
 } from './cloud-workspace-sync.ts'
+import {
+  discoverCloudWorkspaceContextFromLocal,
+  discoverCloudWorkspaceContextFromStorage,
+  type DiscoveredCloudWorkspaceContext,
+} from './cloud-workspace-skills.ts'
 import { recordCredits } from './credits.ts'
 import { HandoffTracker, type HandoffExecutionMode, type HandoffStateRecord } from './handoff-state.ts'
 import { isCloudWorkspacePreset } from './preset-routing.ts'
@@ -81,6 +86,7 @@ import {
   CLOUD_HELPER_MOUNT_PATH,
   applyWorkspaceDeltaToLocal,
   packWorkspaceForHandoff,
+  sha256Hex,
   type AppliedDeltaResult,
 } from './handoff-workspace.ts'
 import { PresetModel } from './preset-model.ts'
@@ -211,10 +217,15 @@ export interface CloudWorkspaceStatusView {
   readonly attachedSessionCount: number
   readonly activeLeaseSessionId?: string
   readonly queuedTurnCount: number
+  readonly instructionFiles?: readonly string[]
+  readonly workspaceSkills?: readonly string[]
 }
 
-function buildCloudWorkspaceSystemPrompt(identity: CloudWorkspaceIdentity): string {
-  return [
+export function buildCloudWorkspaceSystemPrompt(
+  identity: CloudWorkspaceIdentity,
+  discovered?: DiscoveredCloudWorkspaceContext,
+): string {
+  const base = [
     `You are a coding agent powered by Qoder Cloud Agents operating inside a persistent, synchronized Cloud Workspace ("${identity.workspaceName}", key "${identity.workspaceKey}").`,
     `CRITICAL WORKING DIRECTORY & MOUNT INVARIANTS:`,
     `1. Your persistent project directory is mounted at \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (backed by Qoder Cloud Agents Agentic Storage prefix \`${identity.storagePrefix}\`).`,
@@ -222,6 +233,8 @@ function buildCloudWorkspaceSystemPrompt(identity: CloudWorkspaceIdentity): stri
     `3. Execute EVERY file read, creation, edit, search, git operation, build, and test inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (always \`cd ${CLOUD_WORKSPACE_MOUNT_DIR}\` in Bash commands and pass paths under \`${CLOUD_WORKSPACE_MOUNT_DIR}/...\` to file tools). NEVER write project files to ephemeral container paths such as \`/workspace\` or \`/tmp\` unless explicitly creating disposable scratch files.`,
     `4. FAIL-CLOSED MOUNT CHECK: Before writing any file, confirm \`${CLOUD_WORKSPACE_MOUNT_DIR}\` exists and is accessible. If \`${CLOUD_WORKSPACE_MOUNT_DIR}\` is missing or unmounted, STOP immediately and report a workspace mount failure rather than writing to temporary container storage.`,
   ].join('\n')
+  const supplement = discovered?.promptSupplement?.trim()
+  return supplement ? `${base}\n\n${supplement}` : base
 }
 
 function summarizeRecentConversation(messages: readonly Message[], maxChars = 10_000): string {
@@ -270,6 +283,7 @@ export class QoderCloudAgent implements Agent {
   private pendingForkPreamble: readonly ContentBlock[] | undefined
   private pendingToolResultsToFlush: PendingToolResult[] = []
   private workspaceCoordinator: CloudWorkspaceCoordinator | undefined
+  private lastDiscoveredWorkspaceContext: DiscoveredCloudWorkspaceContext | undefined
 
   constructor(
     private readonly loopCtx: Context,
@@ -378,6 +392,12 @@ export class QoderCloudAgent implements Agent {
       attachedSessionCount: coord?.attachedSessionCount ?? (isCloudWorkspacePreset(this.model.preset) ? 1 : 0),
       activeLeaseSessionId: coord?.activeLeaseSessionId,
       queuedTurnCount: coord?.queuedTurnCount ?? 0,
+      ...(this.lastDiscoveredWorkspaceContext
+        ? {
+            instructionFiles: this.lastDiscoveredWorkspaceContext.instructionFiles.map(f => f.relPath),
+            workspaceSkills: this.lastDiscoveredWorkspaceContext.skills.map(s => s.name),
+          }
+        : {}),
     }
   }
 
@@ -1488,12 +1508,38 @@ export class QoderCloudAgent implements Agent {
     cloudWorkspaceCtx?: {
       readonly preSync: CloudWorkspaceSyncSummary
       readonly binding: CloudWorkspaceBindingInfo
+      readonly systemPrompt?: string
     },
   ) {
     const { config } = prepared
     const customTools = cloudSandbox ? [] : toCustomTools(tools)
+    const client = await this.deps.resolveClient(signal)
+    let cloudWorkspacePrompt: string | undefined
+    if (cloudWorkspaceCtx) {
+      const { identity } = cloudWorkspaceCtx.binding
+      let discovered: DiscoveredCloudWorkspaceContext | undefined
+      if (identity.canonicalCwd) {
+        discovered = await discoverCloudWorkspaceContextFromLocal(
+          identity.canonicalCwd,
+          identity.mountDir,
+        ).catch(() => undefined)
+      } else if (client.agenticStorage) {
+        discovered = await discoverCloudWorkspaceContextFromStorage(
+          client.agenticStorage,
+          cloudWorkspaceCtx.binding.storageId,
+          identity.storagePrefix,
+          identity.mountDir,
+          signal,
+        ).catch(() => undefined)
+      }
+      this.lastDiscoveredWorkspaceContext = discovered
+      cloudWorkspacePrompt = buildCloudWorkspaceSystemPrompt(identity, discovered)
+    }
+    const promptHash = cloudWorkspacePrompt
+      ? sha256Hex(new TextEncoder().encode(cloudWorkspacePrompt)).slice(0, 16)
+      : ''
     const fingerprint = cloudWorkspaceCtx
-      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}`
+      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}:${promptHash}`
       : cloudSandbox
         ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
         : fingerprintSessionAgentState({
@@ -1503,7 +1549,6 @@ export class QoderCloudAgent implements Agent {
             customTools,
             webOnly,
           })
-    const client = await this.deps.resolveClient(signal)
     const newContent = () => new ManagedContent(this.ctx, client, signal, {
       vision: prepared.inputModalities?.includes('image') === true,
       workspace: !webOnly && !cloudSandbox,
@@ -1520,7 +1565,9 @@ export class QoderCloudAgent implements Agent {
       messages,
       newContent(),
       signal,
-      cloudWorkspaceCtx,
+      cloudWorkspaceCtx && cloudWorkspacePrompt
+        ? { ...cloudWorkspaceCtx, systemPrompt: cloudWorkspacePrompt }
+        : cloudWorkspaceCtx,
     )
     if (subscription === null) return null
     return { client, subscription, newContent }
@@ -1540,6 +1587,7 @@ export class QoderCloudAgent implements Agent {
     cloudWorkspaceCtx?: {
       readonly preSync: CloudWorkspaceSyncSummary
       readonly binding: CloudWorkspaceBindingInfo
+      readonly systemPrompt?: string
     },
   ) {
     const model = { id: config.model, ...(config.reasoningEffort ? { effort: String(config.reasoningEffort) } : {}) }
@@ -1585,6 +1633,7 @@ export class QoderCloudAgent implements Agent {
     this.assertTurnPreset()
     if (cloudWorkspaceCtx) {
       const { binding, preSync } = cloudWorkspaceCtx
+      const wsPrompt = cloudWorkspaceCtx.systemPrompt ?? buildCloudWorkspaceSystemPrompt(binding.identity)
       if (!this.remoteSessionId) {
         if (!client.createCloudWorkspaceSession) {
           throw new Error('当前 Qoder Cloud Agents 客户端传输层未实现 createCloudWorkspaceSession。')
@@ -1592,7 +1641,6 @@ export class QoderCloudAgent implements Agent {
         const priorTranscript = summarizeRecentConversation(
           this.session.deriveMessages().slice(0, -Math.max(admittedStepMessages.length, 1)),
         )
-        const wsPrompt = buildCloudWorkspaceSystemPrompt(binding.identity)
         const created = await client.createCloudWorkspaceSession(
           {
             model: model.id,
@@ -1641,7 +1689,11 @@ export class QoderCloudAgent implements Agent {
         this.remoteSessionId = created.id
         this.syncedAgentFingerprint = desiredFingerprint
       } else if (this.syncedAgentFingerprint !== desiredFingerprint && client.updateCloudSandboxSessionAgent) {
-        await client.updateCloudSandboxSessionAgent(this.remoteSessionId, { model }, signal)
+        await client.updateCloudSandboxSessionAgent(
+          this.remoteSessionId,
+          { model, systemPrompt: wsPrompt },
+          signal,
+        )
         this.syncedAgentFingerprint = desiredFingerprint
       } else {
         this.syncedAgentFingerprint = desiredFingerprint

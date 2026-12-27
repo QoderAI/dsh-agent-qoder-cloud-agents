@@ -17,13 +17,15 @@ import type {
 
 const WORKSPACE_USAGE_TEXT = [
   '用法：',
-  '  /workspace list          — 免唤醒沙箱列出云端 Agentic Storage 中所有工作区及本机挂载状态',
-  '  /workspace open <标识>   — 拉取云端已有工作区到本机托管目录并自动注册进 DSH 左侧工作区列表',
-  '  /workspace new <名称>    — 直接新建纯云端工作区（无需先有本地项目目录）并自动注册进 DSH 工作区列表',
-  '  /workspace sync          — 免唤醒沙箱双向增量同步本机目录 ⇄ 云端 Agentic Storage（/mnt/buckets/workspace），并追平离线对话进度',
-  '  /workspace push          — 仅将本机新增/修改/删除文件增量上传至云端工作区',
-  '  /workspace pull          — 仅将云端工作区新增/修改/删除文件增量拉回本机（冲突自动另存为 *.qoder-cloud-conflict）',
-  '  /workspace status        — 查看当前工作区键、Agentic Storage 空间与前缀、同步文件数、epoch 与多会话写锁状态',
+  '  /workspace list                        — 免唤醒沙箱列出云端 Agentic Storage 中所有工作区及本机挂载状态',
+  '  /workspace open <标识>                 — 拉取云端已有工作区到本机托管目录并自动注册进 DSH 左侧工作区列表',
+  '  /workspace new <名称>                  — 直接新建纯云端工作区（无需先有本地项目目录）并自动注册进 DSH 工作区列表',
+  '  /workspace skills [工作区标识]         — 免唤醒沙箱查看云端工作区已生效的 AGENTS.md / Skills 及可导入的本机全局 Skills',
+  '  /workspace import-skill <名称> [标识]  — 免唤醒沙箱将本机全局 Skill（~/.dsh/skills 或 ~/.agents/skills）一键同步进云工作区',
+  '  /workspace sync                        — 免唤醒沙箱双向增量同步本机目录 ⇄ 云端 Agentic Storage（/mnt/buckets/workspace），并追平离线对话进度',
+  '  /workspace push                        — 仅将本机新增/修改/删除文件增量上传至云端工作区',
+  '  /workspace pull                        — 仅将云端工作区新增/修改/删除文件增量拉回本机（冲突自动另存为 *.qoder-cloud-conflict）',
+  '  /workspace status                      — 查看当前工作区键、Agentic Storage 空间与前缀、项目指令/Skills、同步文件数与写锁状态',
 ].join('\n')
 
 function isWorkspaceCapableAgent(agent: Agent): agent is QoderCloudAgent {
@@ -127,6 +129,97 @@ export async function executeWorkspaceCommand(
     }
   }
 
+  if (sub === 'skills') {
+    if (!catalog) {
+      return { kind: 'error', text: '当前宿主未挂载云端工作区目录服务，无法执行 /workspace skills。' }
+    }
+    const targetKey =
+      rest.trim() ||
+      (isWorkspaceCapableAgent(agent) ? agent.getCloudWorkspaceStatus().identity.workspaceKey : '')
+    if (!targetKey) {
+      return {
+        kind: 'error',
+        text: '请指定云端工作区标识，例如：`/workspace skills my-workspace`。',
+      }
+    }
+    try {
+      const res = await catalog.listSkills({ workspaceKey: targetKey }, signal)
+      const instText =
+        res.instructionFiles.length > 0
+          ? res.instructionFiles.map(p => `  - /mnt/buckets/workspace/${p}`).join('\n')
+          : '  （未检测到 AGENTS.md / CLAUDE.md）'
+      const wsSkillText =
+        res.workspaceSkills.length > 0
+          ? res.workspaceSkills
+              .map(s => `  - ${s.name} [${s.source}] → ${s.sandboxPath}\n    ${s.description}`)
+              .join('\n')
+          : '  （当前云工作区内暂无项目级 Skills，可执行 /workspace import-skill <name> 导入）'
+      const importable = res.hostSkills.filter(s => !s.alreadyInWorkspace)
+      const hostText =
+        importable.length > 0
+          ? `📦 可一键导入的本机全局 Skills（共 ${importable.length} 个，示例：${importable
+              .slice(0, 10)
+              .map(s => s.name)
+              .join(', ')}${importable.length > 10 ? ' …' : ''}）\n  提示：执行 \`/workspace import-skill <名称>\` 即可零沙箱上传到 \`/mnt/buckets/workspace/.agents/skills/\`。`
+          : res.hostSkills.length > 0
+            ? `📦 本机全局 Skills（${res.hostSkills.length} 个）均已存在于当前云工作区。`
+            : '📦 未检测到本机全局 Skills（~/.dsh/skills 或 ~/.agents/skills）。'
+      return {
+        kind: 'success',
+        text: [
+          `🧩 云工作区项目指令与 Skills（${res.workspaceKey} · ⚡ 0 沙箱唤醒）：`,
+          '📄 已识别项目指令文件：',
+          instText,
+          `🛠️ 云端已生效项目级 Skills（${res.workspaceSkills.length}）：`,
+          wsSkillText,
+          hostText,
+        ].join('\n'),
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      return { kind: 'error', text: `读取云工作区 Skills 失败：${msg}` }
+    }
+  }
+
+  if (sub === 'import-skill' || sub === 'import') {
+    if (!catalog) {
+      return { kind: 'error', text: '当前宿主未挂载云端工作区目录服务，无法执行 /workspace import-skill。' }
+    }
+    const tokens = rest.split(/\s+/u).filter(Boolean)
+    const skillName = tokens[0] ?? ''
+    const explicitWorkspaceKey = tokens[1] ?? ''
+    if (!skillName) {
+      return {
+        kind: 'error',
+        text: '请指定要导入的本机全局 Skill 名称，例如：`/workspace import-skill pdf`（可先用 `/workspace skills` 查看可导入列表）。',
+      }
+    }
+    const targetKey =
+      explicitWorkspaceKey ||
+      (isWorkspaceCapableAgent(agent) ? agent.getCloudWorkspaceStatus().identity.workspaceKey : '')
+    if (!targetKey) {
+      return {
+        kind: 'error',
+        text: `请同时指定目标云工作区标识，例如：\`/workspace import-skill ${skillName} my-workspace\`。`,
+      }
+    }
+    try {
+      const imported = await catalog.importSkill({ workspaceKey: targetKey, skillName }, signal)
+      return {
+        kind: 'success',
+        text: [
+          `🧩 已零沙箱导入本机 Skill "${imported.skillName}" 至云工作区 "${imported.workspaceKey}"：`,
+          `  云端沙箱挂载路径：${imported.sandboxSkillPath}`,
+          `  同步文件数：${imported.uploadedFileCount} 个（共 ${imported.totalBytes} B）`,
+          '  下一轮云端对话将自动把该 Skill 热更新注入云端 Agent 系统提示词，合盖离线也可直接调用。',
+        ].join('\n'),
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      return { kind: 'error', text: `导入本机 Skill 到云工作区失败：${msg}` }
+    }
+  }
+
   if (!isWorkspaceCapableAgent(agent)) {
     return { kind: 'error', text: '当前会话未由 Qoder Cloud Agents 内核驱动托管，不支持 /workspace。' }
   }
@@ -141,6 +234,12 @@ export async function executeWorkspaceCommand(
       ...(info.cloudEnvironmentId ? [`工作区云环境 ID：${info.cloudEnvironmentId}`] : []),
       ...(info.remoteSessionId ? [`当前远端会话 ID：${info.remoteSessionId}`] : []),
       `多会话协同状态：已关联会话 ${info.attachedSessionCount} 个 · 活跃写锁持有者 ${info.activeLeaseSessionId ?? '空闲'} · 排队回合 ${info.queuedTurnCount}`,
+      ...(info.instructionFiles && info.instructionFiles.length > 0
+        ? [`已注入项目指令：${info.instructionFiles.join(', ')}`]
+        : []),
+      ...(info.workspaceSkills && info.workspaceSkills.length > 0
+        ? [`已注入云端 Skills（${info.workspaceSkills.length}）：${info.workspaceSkills.join(', ')}`]
+        : []),
       ...(info.fileCount !== undefined
         ? [`已同步基线：${info.fileCount} 个文件 · epoch #${info.syncEpoch ?? 0}${info.conflictCount ? ` · ⚠️ 待确认冲突 ${info.conflictCount} 个` : ''}`]
         : ['已同步基线：尚未执行首次云同步（发送首条消息或执行 /workspace sync 自动完成初始化）']),
@@ -220,9 +319,9 @@ export function registerWorkspaceCommand(ctx: Context, catalog?: CloudWorkspaceC
     yield async () => { await Promise.allSettled(active) }
     yield registry.register({
       name: 'workspace',
-      description: '云同步工作区管理：浏览/拉取/新建云端工作区及免唤醒沙箱双向同步（list / open / new / sync / push / pull / status）',
+      description: '云同步工作区管理：浏览/拉取/新建云端工作区、零沙箱管理项目 Skills 及双向同步（list / open / new / skills / import-skill / sync / push / pull / status）',
       input: {
-        hint: 'list | open <key> | new <name> | sync | push | pull | status',
+        hint: 'list | open <key> | new <name> | skills | import-skill <name> | sync | push | pull | status',
       },
       handler,
     })

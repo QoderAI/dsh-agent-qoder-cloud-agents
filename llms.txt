@@ -24,7 +24,7 @@
 - [cordis.patch.yml](./cordis.patch.yml): Declarative bundle patch disabling default `agent-loop` and registering `qoder-local`, `qoder-cloud-workspace`, and `qoder-chat`.
 - [src/bin.ts](./src/bin.ts): `qoder-harness` CLI (`up`, `status`, `down`, `install`, `doctor`, `web`).
 - [src/agent.ts](./src/agent.ts): `QoderCloudAgent` turn/step lifecycle, local `ctx.tools.execute` loop, Local <-> Cloud Handoff, and Cloud Synchronized Workspace execution.
-- [src/agentic-storage.ts](./src/agentic-storage.ts) & [src/cloud-workspace-sync.ts](./src/cloud-workspace-sync.ts) & [src/cloud-workspace-catalog.ts](./src/cloud-workspace-catalog.ts): Zero-sandbox Agentic Storage HTTP client, `1 User : M Workspaces : N Sessions` coordinator, remote workspace browser/creator, and `ETag + SHA-256` bidirectional sync.
+- [src/agentic-storage.ts](./src/agentic-storage.ts), [src/cloud-workspace-sync.ts](./src/cloud-workspace-sync.ts), [src/cloud-workspace-catalog.ts](./src/cloud-workspace-catalog.ts) & [src/cloud-workspace-skills.ts](./src/cloud-workspace-skills.ts): Zero-sandbox Agentic Storage HTTP client, `1 User : M Workspaces : N Sessions` coordinator, zero-sandbox cloud file CRUD (`If-Match` ETag guard), project `AGENTS.md` / `Skills` bridge, remote workspace browser/creator, and `ETag + SHA-256` bidirectional sync.
 - [src/client.ts](./src/client.ts): Qoder Cloud Agents control-plane client (`self_hosted` environment, session create/update/stream/cancel).
 - [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
 - [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
