@@ -381,7 +381,7 @@ async function walkCandidatePaths(rootDir: string, signal?: AbortSignal): Promis
   return out
 }
 
-async function assertSafeLocalTarget(rootDir: string, relPosixPath: string): Promise<string> {
+export async function assertSafeLocalTarget(rootDir: string, relPosixPath: string): Promise<string> {
   const normalized = normalizeSafeRelativePath(relPosixPath)
   const resolvedRoot = resolve(rootDir)
   const segments = normalized.split('/')
@@ -413,7 +413,7 @@ async function assertSafeLocalTarget(rootDir: string, relPosixPath: string): Pro
   return target
 }
 
-async function pruneEmptyParentDirs(rootDir: string, fileAbsPath: string): Promise<void> {
+export async function pruneEmptyParentDirs(rootDir: string, fileAbsPath: string): Promise<void> {
   const resolvedRoot = resolve(rootDir)
   let dir = dirname(fileAbsPath)
   while (dir.startsWith(`${resolvedRoot}/`) && dir !== resolvedRoot) {
@@ -451,7 +451,7 @@ async function runWithConcurrency<T>(
   await Promise.all(runners)
 }
 
-function guessContentType(relPath: string): string {
+export function guessContentType(relPath: string): string {
   const lower = relPath.toLowerCase()
   if (lower.endsWith('.json')) return 'application/json; charset=utf-8'
   if (lower.endsWith('.md')) return 'text/markdown; charset=utf-8'
@@ -957,6 +957,7 @@ export class CloudWorkspaceCoordinator {
   private syncMutex: Promise<void> = Promise.resolve()
 
   private cachedBinding: CloudWorkspaceBindingInfo | undefined
+  private cachedStorage: AgenticStorageClient | undefined
   private provisioningBinding: Promise<CloudWorkspaceBindingInfo> | undefined
   private latestSummary: CloudWorkspaceSyncSummary | undefined
   private mutationGen = 0
@@ -982,6 +983,10 @@ export class CloudWorkspaceCoordinator {
     return this.latestSummary
   }
 
+  get mutationGeneration(): number {
+    return this.mutationGen
+  }
+
   attachSession(sessionId: string): void {
     this.attachedSessions.add(sessionId)
     if (this.deps.enableWatch !== false && this.identity.canonicalCwd && !this.watcher) {
@@ -1000,6 +1005,15 @@ export class CloudWorkspaceCoordinator {
   /** Reset warm-mount tracking for `sessionId` when its remote cloud sandbox is recreated. */
   resetSessionMountState(sessionId: string): void {
     this.sessionCacheStates.delete(sessionId)
+  }
+
+  /**
+   * Record an out-of-band cloud file edit/delete/import performed via the zero-sandbox
+   * `AgenticStorage` file API so any warm cloud sandbox (< 31s old) revalidates FUSE
+   * directory/attribute caches before running its next turn.
+   */
+  notifyExternalMutation(): void {
+    this.mutationGen++
   }
 
   dispose(): void {
@@ -1047,7 +1061,7 @@ export class CloudWorkspaceCoordinator {
   }
 
   async ensureBinding(signal?: AbortSignal): Promise<CloudWorkspaceBindingInfo> {
-    if (this.cachedBinding) return this.cachedBinding
+    if (this.cachedBinding && this.cachedStorage) return this.cachedBinding
     this.provisioningBinding ??= (async () => {
       try {
         const resolved = await this.deps.resolveStorage(signal)
@@ -1056,6 +1070,7 @@ export class CloudWorkspaceCoordinator {
           cloudEnvironmentId: resolved.cloudEnvironmentId,
           identity: this.identity,
         }
+        this.cachedStorage = resolved.storage
         this.cachedBinding = info
         return info
       } finally {
@@ -1078,16 +1093,11 @@ export class CloudWorkspaceCoordinator {
     await prev
     try {
       signal?.throwIfAborted()
-      const resolved = await this.deps.resolveStorage(signal)
-      this.cachedBinding = {
-        storageId: resolved.storageId,
-        cloudEnvironmentId: resolved.cloudEnvironmentId,
-        identity: this.identity,
-      }
+      const binding = await this.ensureBinding(signal)
       const summary = await reconcileCloudWorkspace({
         identity: this.identity,
-        storage: resolved.storage,
-        storageId: resolved.storageId,
+        storage: this.cachedStorage!,
+        storageId: binding.storageId,
         stateStore: this.deps.stateStore,
         direction,
         bumpEpoch,
@@ -1259,6 +1269,11 @@ export class CloudWorkspaceCoordinatorRegistry {
 
   listActive(): readonly CloudWorkspaceCoordinator[] {
     return [...this.coordinators.values()]
+  }
+
+  /** Notify an active workspace coordinator (if any) of a zero-sandbox file API write/delete. */
+  notifyExternalMutation(workspaceKey: string): void {
+    this.coordinators.get(workspaceKey)?.notifyExternalMutation()
   }
 
   disposeAll(): void {

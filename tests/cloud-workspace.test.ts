@@ -22,6 +22,9 @@ import QoderCloudAgentLoop, {
   CLOUD_CONFLICT_SUFFIX,
   CLOUD_WORKSPACE_MOUNT_DIR,
   CLOUD_WORKSPACE_PRESET_ID,
+  CloudWorkspaceCatalogManager,
+  CloudWorkspaceCoordinatorRegistry,
+  MAX_CLOUD_WORKSPACE_ONLINE_EDIT_BYTES,
   QoderAgenticStorageHttpClient,
   WorkspaceSyncStateStore,
   deriveCloudWorkspaceIdentity,
@@ -33,9 +36,11 @@ import QoderCloudAgentLoop, {
   type AgenticStorageEntry,
   type AgenticStorageRemoteFile,
   type AgenticStorageSpace,
+  type CreateCloudWorkspaceSessionInput,
   type QoderCloudAgent,
   type QoderCloudAgentsTransport,
   type SessionEvent,
+  type UpdateCloudSandboxSessionAgentInput,
 } from '../src/index.ts'
 import { sha256Hex } from '../src/handoff-workspace.ts'
 
@@ -726,12 +731,13 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     }) as { text: string; children: Array<{ props: { onClick?: () => void } }> }
 
     expect(node.text).toContain('云同步工作区 · 18 文件 · ⚠️ 1 冲突')
+    expect(node.text).toContain('云端文件')
     expect(node.text).toContain('同步文件')
     expect(node.text).toContain('状态')
 
-    node.children[1]!.props.onClick!()
-    expect(setDraft).toHaveBeenCalledWith('/workspace sync')
     node.children[2]!.props.onClick!()
+    expect(setDraft).toHaveBeenCalledWith('/workspace sync')
+    node.children[3]!.props.onClick!()
     expect(setDraft).toHaveBeenCalledWith('/workspace status')
   })
 
@@ -1635,5 +1641,857 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     } finally {
       await rootCtx.fiber.dispose()
     }
+  })
+
+  it('supports zero-sandbox directory browsing, reading, ETag-guarded online editing, local write-through, and subsequent Agent mount visibility with 0 sandbox creations or wakeups', async () => {
+    const storage = new InMemoryAgenticStorage('stg_zero_sandbox_pool')
+    const stateDir = makeTempDir('dsh-zero-sandbox-state-')
+    const mirrorRoot = makeTempDir('dsh-zero-sandbox-mirror-')
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+
+    // Pre-populate a cloud workspace whose previous sandbox has already been reclaimed:
+    storage.putDirect(
+      'workspaces/mobile-draft-report/.qoder-cloud-workspace.json',
+      JSON.stringify({
+        version: 1,
+        workspaceKey: 'mobile-draft-report',
+        title: 'Q4 经营分析草稿',
+        createdAt: '2026-12-27T08:00:00.000Z',
+      }),
+    )
+    const initialDraft = '# Q4 Draft Report\n\nAgent finished analysis and sandbox was reclaimed.\n'
+    const initialEtag = storage.putDirect('workspaces/mobile-draft-report/reports/q4-summary.md', initialDraft)
+    storage.putDirect('workspaces/mobile-draft-report/assets/chart.bin', new Uint8Array([0x89, 0x50, 0x00, 0x47]))
+
+    let sandboxEnvCalls = 0
+    let sandboxSessionCreateCalls = 0
+    let sandboxSendEventsCalls = 0
+    const mountedReadsInSandbox: string[] = []
+
+    const registeredWorkspaces: Array<{ id: string; path: string; title: string }> = []
+    const coordinators = new CloudWorkspaceCoordinatorRegistry({ stateDir })
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => ({
+        list: () => registeredWorkspaces,
+        create: async (p, title) => {
+          const hit = registeredWorkspaces.find(w => w.path === p)
+          if (hit) return hit
+          const entity = { id: `ws_${registeredWorkspaces.length + 1}`, path: p, title: title ?? 'ws' }
+          registeredWorkspaces.push(entity)
+          return entity
+        },
+      }),
+      stateStore,
+      mirrorRootDir: mirrorRoot,
+      onExternalMutation: key => {
+        coordinators.notifyExternalMutation(key)
+      },
+    })
+
+    // 1. Browse root & nested directories on an unmounted ("仅在云端") workspace:
+    const rootListing = await catalog.listDirectory({ workspaceKey: 'mobile-draft-report' })
+    expect(rootListing.entries.map(e => `${e.type}:${e.relPath}`)).toEqual([
+      'directory:assets',
+      'directory:reports',
+    ])
+    const reportsListing = await catalog.listDirectory({
+      workspaceKey: 'mobile-draft-report',
+      dirPath: 'reports',
+    })
+    expect(reportsListing.entries).toHaveLength(1)
+    expect(reportsListing.entries[0]?.relPath).toBe('reports/q4-summary.md')
+
+    // 2. Read markdown file & edit + save directly via Agentic Storage:
+    const openedFile = await catalog.readFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'reports/q4-summary.md',
+    })
+    expect(openedFile.editable).toBe(true)
+    expect(openedFile.content).toBe(initialDraft)
+    expect(openedFile.etag).toBe(normalizeETag(initialEtag))
+
+    const editedOnMobile = '# Q4 正式经营分析报告（手机端零沙箱修订标题）\n\nUpdated directly on Agentic Storage.\n'
+    const saved = await catalog.writeFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'reports/q4-summary.md',
+      content: editedOnMobile,
+      expectedEtag: openedFile.etag,
+    })
+    expect(saved.status).toBe('saved')
+    expect(saved.localMirrored).toBe(false)
+    expect(saved.etag).toBeTruthy()
+    expect(saved.etag).not.toBe(openedFile.etag)
+
+    // Create a brand new file and verify createOnly + optimistic concurrency ETag conflict protection:
+    const createdNote = await catalog.writeFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'notes/todo.md',
+      content: '- Re-run chart script when laptop opens\n',
+      createOnly: true,
+    })
+    expect(createdNote.status).toBe('saved')
+
+    const duplicateCreate = await catalog.writeFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'notes/todo.md',
+      content: 'duplicate',
+      createOnly: true,
+    })
+    expect(duplicateCreate.status).toBe('conflict')
+    expect(duplicateCreate.conflictReason).toBe('already-exists')
+
+    const staleEdit = await catalog.writeFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'reports/q4-summary.md',
+      content: 'stale tab overwrite attempt',
+      expectedEtag: openedFile.etag, // stale ETag!
+    })
+    expect(staleEdit.status).toBe('conflict')
+    expect(staleEdit.conflictReason).toBe('etag-mismatch')
+    expect(staleEdit.currentContent).toBe(editedOnMobile)
+
+    // Binary, >2 MiB, and .env guardrails:
+    const binRead = await catalog.readFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'assets/chart.bin',
+    })
+    expect(binRead.editable).toBe(false)
+    expect(binRead.nonEditableReason).toBe('binary')
+
+    storage.putDirect(
+      'workspaces/mobile-draft-report/data/huge.csv',
+      new Uint8Array(MAX_CLOUD_WORKSPACE_ONLINE_EDIT_BYTES + 16).fill(0x61),
+    )
+    const hugeRead = await catalog.readFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'data/huge.csv',
+    })
+    expect(hugeRead.editable).toBe(false)
+    expect(hugeRead.nonEditableReason).toBe('too-large')
+
+    await expect(
+      catalog.writeFile({
+        workspaceKey: 'mobile-draft-report',
+        filePath: '.env.production',
+        content: 'SECRET=1',
+      }),
+    ).rejects.toThrow(/受保护密钥/)
+
+    // Another client re-opens the file -> immediately sees the modified content:
+    const reopened = await catalog.readFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'reports/q4-summary.md',
+    })
+    expect(reopened.content).toBe(editedOnMobile)
+
+    // CRITICAL INVARIANT: Throughout browse -> open -> edit -> save -> conflict -> create -> re-open,
+    // sandbox environment creation, session creation, and event dispatch counts MUST all be 0!
+    expect(sandboxEnvCalls).toBe(0)
+    expect(sandboxSessionCreateCalls).toBe(0)
+    expect(sandboxSendEventsCalls).toBe(0)
+
+    // 3. Now mount the workspace locally, edit again via online editor (verifying write-through & mutationGen),
+    //    and then start an Agent turn to confirm the mounted sandbox reads the latest edited content!
+    const mounted = await catalog.openOrCreate({
+      workspaceKey: 'mobile-draft-report',
+      createIfMissing: false,
+    })
+    expect(await readFile(join(mounted.localPath, 'reports/q4-summary.md'), 'utf8')).toBe(editedOnMobile)
+
+    const coord = coordinators.getOrCreate(mounted.localPath, {
+      enableWatch: false,
+      resolveStorage: async () => ({
+        storage,
+        storageId: storage.storageId,
+        cloudEnvironmentId: 'env_ws_zero_sbx',
+      }),
+    })
+    const genBefore = coord.mutationGeneration
+
+    const editedOnDesktopDrawer =
+      '# Q4 正式经营分析报告（桌面 Web 在线修订 v2）\n\nReady for Agent to regenerate charts.\n'
+    const savedMounted = await catalog.writeFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'reports/q4-summary.md',
+      content: editedOnDesktopDrawer,
+      expectedEtag: reopened.etag,
+    })
+    expect(savedMounted.status).toBe('saved')
+    expect(savedMounted.localMirrored).toBe(true)
+    expect(await readFile(join(mounted.localPath, 'reports/q4-summary.md'), 'utf8')).toBe(
+      editedOnDesktopDrawer,
+    )
+    expect(coord.mutationGeneration).toBe(genBefore + 1)
+    // Still ZERO sandbox creations or wakeups!
+    expect(sandboxEnvCalls).toBe(0)
+    expect(sandboxSessionCreateCalls).toBe(0)
+
+    // 4. Delete temporary note with ETag check (still 0 sandboxes):
+    const deletedNote = await catalog.deleteFile({
+      workspaceKey: 'mobile-draft-report',
+      filePath: 'notes/todo.md',
+      expectedEtag: createdNote.etag!,
+    })
+    expect(deletedNote.status).toBe('deleted')
+    expect(deletedNote.localMirrored).toBe(true)
+    await expect(lstat(join(mounted.localPath, 'notes/todo.md'))).rejects.toThrow()
+    expect(sandboxSessionCreateCalls).toBe(0)
+
+    // 5. Finally, user asks Agent to run a script / read the report -> sandbox mounts the workspace and sees v2!
+    const rootCtx = new Context()
+    rootCtx.plugin(JsonlPersistence, { root: makeTempDir('dsh-zero-sbx-persist-') })
+    rootCtx.plugin(PersistedSessionDataService)
+    rootCtx.plugin(SessionStore)
+    rootCtx.plugin(SessionProjectionRegistry)
+    rootCtx.plugin(LlmRuntime)
+    rootCtx.plugin(SystemPromptService, { personaPrefix: 'Test persona' })
+    rootCtx.plugin(ToolsService)
+    rootCtx.plugin(NativeToolRegistry)
+    rootCtx.plugin(AgentRegistry)
+
+    const remoteEvents: SessionEvent[] = []
+    const transport: QoderCloudAgentsTransport = {
+      agenticStorage: storage,
+      listModels: async () => [{ id: 'standard', display_name: 'Standard', is_enabled: true }],
+      ensureCloudWorkspaceEnvironment: async () => {
+        sandboxEnvCalls++
+        return { environmentId: 'env_ws_zero_sbx', storageId: storage.storageId }
+      },
+      createCloudWorkspaceSession: async (input: CreateCloudWorkspaceSessionInput) => {
+        sandboxSessionCreateCalls++
+        await input.onCreated?.('ses_cloud_after_edit', 'env_ws_zero_sbx', storage.storageId)
+        return { id: 'ses_cloud_after_edit' } as ManagedAgentsSession
+      },
+      sendEvents: async () => {
+        sandboxSendEventsCalls++
+        const currentText =
+          storage.readTextDirect('workspaces/mobile-draft-report/reports/q4-summary.md') ?? ''
+        mountedReadsInSandbox.push(currentText)
+        remoteEvents.push(
+          { id: 'evt_u_1', type: 'user.message', content: [] } as unknown as SessionEvent,
+          {
+            id: 'evt_msg_1',
+            type: 'agent.message',
+            content: [{ type: 'text', text: `Mounted content: ${currentText}` }],
+          } as unknown as SessionEvent,
+          {
+            id: 'evt_idle_1',
+            type: 'session.status_idle',
+            stop_reason: { type: 'end_turn' },
+          } as unknown as SessionEvent,
+        )
+        return 'evt_u_1'
+      },
+      async *listSessionEvents(_sid, afterId) {
+        let pass = afterId === undefined
+        for (const item of remoteEvents) {
+          if (!pass) {
+            if (item.id === afterId) pass = true
+            continue
+          }
+          yield item
+        }
+      },
+      async *streamSessionEvents(sid, lastEventId) {
+        for await (const ev of this.listSessionEvents!(sid, lastEventId, new AbortController().signal)) {
+          yield ev
+        }
+      },
+      retrieveSession: async id =>
+        ({
+          id,
+          status: 'idle',
+          agent: { id: 'agt_base', model: { id: 'standard' } },
+          metadata: { dsh_session_id: 'sess_after_zero_sbx' },
+        }) as unknown as ManagedAgentsSession,
+      verifyBinding: async () => {},
+      cancelSession: async () => {},
+    } as unknown as QoderCloudAgentsTransport
+
+    rootCtx.provide('agentPresets', { composedPreset: () => CLOUD_WORKSPACE_PRESET_ID })
+    rootCtx.plugin(QoderCloudAgentLoop, {
+      token: 'pat_test',
+      defaultModel: 'standard',
+      workspaceSyncStateDir: stateDir,
+      cloudWorkspacesMirrorDir: mirrorRoot,
+      vfsWriteBackBarrierMs: 0,
+      sandboxDirCacheTtlMs: 0,
+      enableWorkspaceWatch: false,
+      transport,
+    })
+    await new Promise<void>(resolve => {
+      rootCtx.inject(['agentLoop', 'sessionPersistence'], () => resolve())
+    })
+    try {
+      const handle = await rootCtx.agents.create({
+        sessionId: brandString<SessionId>('sess_after_zero_sbx'),
+        meta: { cwd: mounted.localPath, agentPreset: CLOUD_WORKSPACE_PRESET_ID },
+        agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+      })
+      const qAgent = handle.agent as QoderCloudAgent
+      qAgent.followup(
+        createUserMessage({
+          content: [{ type: 'text', text: 'Read reports/q4-summary.md and update charts.' }],
+          source: { kind: 'user' },
+        }),
+      )
+      await qAgent.whenIdle()
+
+      expect(sandboxEnvCalls).toBe(1)
+      expect(sandboxSessionCreateCalls).toBe(1)
+      expect(mountedReadsInSandbox[0]).toBe(editedOnDesktopDrawer)
+    } finally {
+      coordinators.disposeAll()
+      await rootCtx.fiber.dispose()
+    }
+  })
+
+  it('discovers cloud workspace AGENTS.md & project skills into /mnt/buckets/workspace systemPrompt, imports host global skills with 0 sandbox wakeups, and hot-updates cloud session prompt on next turn', async () => {
+    const storage = new InMemoryAgenticStorage('stg_skills_pool')
+    const stateDir = makeTempDir('dsh-skills-state-')
+    const mirrorRoot = makeTempDir('dsh-skills-mirror-')
+    const fakeDshHome = makeTempDir('dsh-fake-home-')
+    const fakeAgentsHome = makeTempDir('agents-fake-home-')
+
+    // Create a host global skill bundle in ~/.agents/skills/report-polisher/{SKILL.md,scripts/polish.py}
+    const hostSkillDir = join(fakeAgentsHome, 'skills', 'report-polisher')
+    await mkdir(join(hostSkillDir, 'scripts'), { recursive: true })
+    await writeFile(
+      join(hostSkillDir, 'SKILL.md'),
+      [
+        '---',
+        'name: report-polisher',
+        'description: |',
+        '  Polish executive financial reports and verify table totals.',
+        'when-to-use: When polishing or formatting executive summaries',
+        '---',
+        '# Report Polisher',
+        'Run `python3 scripts/polish.py` inside the skill directory.',
+      ].join('\n'),
+      'utf8',
+    )
+    await writeFile(join(hostSkillDir, 'scripts', 'polish.py'), 'print("polished")\n', 'utf8')
+
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => undefined,
+      stateStore,
+      mirrorRootDir: mirrorRoot,
+      hostSkillRoots: {
+        dshHomeDir: fakeDshHome,
+        agentsHomeDir: fakeAgentsHome,
+      },
+    })
+
+    const opened = await catalog.openOrCreate({
+      name: 'skills-cloud-proj',
+      createIfMissing: true,
+    })
+
+    // Seed workspace-level AGENTS.md and .dsh/skills/sql-checker/SKILL.md
+    await writeFile(
+      join(opened.localPath, 'AGENTS.md'),
+      '# Workspace Rules\nAlways query `fact_revenue_daily` in UTC.\n',
+      'utf8',
+    )
+    await mkdir(join(opened.localPath, '.dsh', 'skills', 'sql-checker'), { recursive: true })
+    await writeFile(
+      join(opened.localPath, '.dsh', 'skills', 'sql-checker', 'SKILL.md'),
+      '---\nname: sql-checker\ndescription: Validate SQL migration scripts before execution.\n---\nCheck DDL.\n',
+      'utf8',
+    )
+
+    let createCalls = 0
+    const capturedPrompts: string[] = []
+    const patchedUpdates: UpdateCloudSandboxSessionAgentInput[] = []
+
+    const rootCtx = new Context()
+    rootCtx.plugin(JsonlPersistence, { root: makeTempDir('dsh-skills-persist-') })
+    rootCtx.plugin(PersistedSessionDataService)
+    rootCtx.plugin(SessionStore)
+    rootCtx.plugin(SessionProjectionRegistry)
+    rootCtx.plugin(LlmRuntime)
+    rootCtx.plugin(SystemPromptService, { personaPrefix: 'Test persona' })
+    rootCtx.plugin(ToolsService)
+    rootCtx.plugin(NativeToolRegistry)
+    rootCtx.plugin(AgentRegistry)
+
+    let turnSeq = 0
+    const skillEvents: SessionEvent[] = []
+    const transport: QoderCloudAgentsTransport = {
+      agenticStorage: storage,
+      listModels: async () => [{ id: 'standard', display_name: 'Standard', is_enabled: true }],
+      ensureCloudWorkspaceEnvironment: async () => ({
+        environmentId: 'env_ws_skills',
+        storageId: storage.storageId,
+      }),
+      createCloudWorkspaceSession: async (input: CreateCloudWorkspaceSessionInput) => {
+        createCalls++
+        capturedPrompts.push(input.systemPrompt)
+        await input.onCreated?.('ses_cloud_skills_1', 'env_ws_skills', storage.storageId)
+        return { id: 'ses_cloud_skills_1' } as ManagedAgentsSession
+      },
+      updateCloudSandboxSessionAgent: async (_id, patch) => {
+        patchedUpdates.push(patch)
+        return { id: 'ses_cloud_skills_1', agent: { model: patch.model } } as unknown as ManagedAgentsSession
+      },
+      sendEvents: async () => {
+        const n = ++turnSeq
+        const uid = `evt_u_${n}`
+        skillEvents.push(
+          { id: uid, type: 'user.message', content: [] } as unknown as SessionEvent,
+          {
+            id: `evt_msg_${n}`,
+            type: 'agent.message',
+            content: [{ type: 'text', text: `Turn ${n} ok` }],
+          } as unknown as SessionEvent,
+          {
+            id: `evt_idle_${n}`,
+            type: 'session.status_idle',
+            stop_reason: { type: 'end_turn' },
+          } as unknown as SessionEvent,
+        )
+        return uid
+      },
+      async *listSessionEvents(_sid, afterId) {
+        let pass = afterId === undefined
+        for (const item of skillEvents) {
+          if (!pass) {
+            if (item.id === afterId) pass = true
+            continue
+          }
+          yield item
+        }
+      },
+      async *streamSessionEvents(sid, lastEventId) {
+        for await (const ev of this.listSessionEvents!(sid, lastEventId, new AbortController().signal)) {
+          yield ev
+        }
+      },
+      retrieveSession: async id =>
+        ({
+          id,
+          status: 'idle',
+          agent: { id: 'agt_base', model: { id: 'standard' } },
+          metadata: { dsh_session_id: 'sess_skills_1' },
+        }) as unknown as ManagedAgentsSession,
+      verifyBinding: async () => {},
+      cancelSession: async () => {},
+    } as unknown as QoderCloudAgentsTransport
+
+    rootCtx.provide('agentPresets', { composedPreset: () => CLOUD_WORKSPACE_PRESET_ID })
+    rootCtx.plugin(QoderCloudAgentLoop, {
+      token: 'pat_test',
+      defaultModel: 'standard',
+      workspaceSyncStateDir: stateDir,
+      cloudWorkspacesMirrorDir: mirrorRoot,
+      vfsWriteBackBarrierMs: 0,
+      sandboxDirCacheTtlMs: 0,
+      enableWorkspaceWatch: false,
+      transport,
+    })
+    await new Promise<void>(resolve => {
+      rootCtx.inject(['agentLoop', 'sessionPersistence'], () => resolve())
+    })
+    try {
+      const handle = await rootCtx.agents.create({
+        sessionId: brandString<SessionId>('sess_skills_1'),
+        meta: { cwd: opened.localPath, agentPreset: CLOUD_WORKSPACE_PRESET_ID },
+        agentOptions: { provider: 'qoder-cloud-agents', model: 'standard' },
+      })
+      const agent = handle.agent as QoderCloudAgent
+
+      // 1. /workspace skills lists AGENTS.md, sql-checker, and host candidate report-polisher with 0 sandboxes!
+      const skillsCmdRes = await executeWorkspaceCommand(
+        {
+          commandId: 'workspace',
+          agent,
+          rawInput: 'skills',
+          signal: new AbortController().signal,
+        },
+        catalog,
+      )
+      expect(skillsCmdRes.kind).toBe('success')
+      expect(skillsCmdRes.text).toContain('/mnt/buckets/workspace/AGENTS.md')
+      expect(skillsCmdRes.text).toContain('sql-checker')
+      expect(skillsCmdRes.text).toContain('report-polisher')
+      expect(createCalls).toBe(0)
+
+      // 2. Turn 1 creates the cloud workspace session with AGENTS.md & sql-checker injected into systemPrompt:
+      agent.followup(
+        createUserMessage({
+          content: [{ type: 'text', text: 'Check revenue query.' }],
+          source: { kind: 'user' },
+        }),
+      )
+      await agent.whenIdle()
+      expect(createCalls).toBe(1)
+      expect(capturedPrompts[0]).toContain('<workspace_project_instructions>')
+      expect(capturedPrompts[0]).toContain('fact_revenue_daily')
+      expect(capturedPrompts[0]).toContain('<available_workspace_skills>')
+      expect(capturedPrompts[0]).toContain(
+        'path="/mnt/buckets/workspace/.dsh/skills/sql-checker/SKILL.md"',
+      )
+      expect(capturedPrompts[0]).not.toContain('report-polisher')
+
+      // 3. Import host global skill `report-polisher` via /workspace import-skill (0 sandbox wakeups!):
+      const importCmdRes = await executeWorkspaceCommand(
+        {
+          commandId: 'workspace',
+          agent,
+          rawInput: 'import-skill report-polisher',
+          signal: new AbortController().signal,
+        },
+        catalog,
+      )
+      expect(importCmdRes.kind).toBe('success')
+      expect(importCmdRes.text).toContain('/mnt/buckets/workspace/.agents/skills/report-polisher/SKILL.md')
+      expect(createCalls).toBe(1)
+      expect(turnSeq).toBe(1) // zero extra sandbox turns triggered by import!
+      expect(
+        storage.readTextDirect(
+          `workspaces/${opened.workspaceKey}/.agents/skills/report-polisher/scripts/polish.py`,
+        ),
+      ).toContain('polished')
+      expect(
+        await readFile(
+          join(opened.localPath, '.agents', 'skills', 'report-polisher', 'SKILL.md'),
+          'utf8',
+        ),
+      ).toContain('Report Polisher')
+
+      // 4. Turn 2 automatically detects the changed prompt SHA-256 fingerprint and hot-updates the cloud session!
+      agent.followup(
+        createUserMessage({
+          content: [{ type: 'text', text: 'Now polish the executive report.' }],
+          source: { kind: 'user' },
+        }),
+      )
+      await agent.whenIdle()
+      expect(patchedUpdates).toHaveLength(1)
+      expect(patchedUpdates[0]?.systemPrompt).toContain(
+        'path="/mnt/buckets/workspace/.agents/skills/report-polisher/SKILL.md"',
+      )
+      expect(patchedUpdates[0]?.systemPrompt).toContain(
+        'base_dir="/mnt/buckets/workspace/.agents/skills/report-polisher"',
+      )
+      expect(agent.getCloudWorkspaceStatus().workspaceSkills).toEqual([
+        'report-polisher',
+        'sql-checker',
+      ])
+    } finally {
+      await rootCtx.fiber.dispose()
+    }
+  })
+
+  it('renders zero-sandbox Cloud Files & Skills drawer in Web UI for both unmounted and active cloud workspaces with ETag conflict handling', async () => {
+    vi.resetModules()
+    const load = vi.fn()
+    vi.stubGlobal('__ModuleLoader__', { load })
+    try {
+      await import('../src/web.ts')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const entry = load.mock.calls[0]?.[0] as {
+      factory: (req: (id: string) => unknown) => {
+        apply(ctx: Record<string, unknown>): void
+      }
+    }
+
+    type VNode = {
+      tag: unknown
+      props: Record<string, unknown>
+      text: string
+      children: VNode[]
+    }
+
+    const cells: unknown[] = []
+    let cursor = 0
+    const req = (id: string) => {
+      if (id === 'react') {
+        return {
+          createElement: (tag: unknown, props: Record<string, unknown> | null, ...rawChildren: unknown[]): VNode => {
+            const flat: VNode[] = []
+            const texts: string[] = []
+            const pushChild = (c: unknown) => {
+              if (c == null || typeof c === 'boolean') return
+              if (Array.isArray(c)) {
+                c.forEach(pushChild)
+                return
+              }
+              if (typeof c === 'string' || typeof c === 'number') {
+                texts.push(String(c))
+                return
+              }
+              const vn = c as VNode
+              flat.push(vn)
+              if (vn.text) texts.push(vn.text)
+            }
+            rawChildren.forEach(pushChild)
+            return {
+              tag,
+              props: props ?? {},
+              text: texts.join(' '),
+              children: flat,
+            }
+          },
+          useState: <T>(init: T | (() => T)): [T, (v: T | ((p: T) => T)) => void] => {
+            const idx = cursor++
+            if (!(idx in cells)) {
+              cells[idx] = typeof init === 'function' ? (init as () => T)() : init
+            }
+            return [
+              cells[idx] as T,
+              (v: T | ((p: T) => T)) => {
+                cells[idx] = typeof v === 'function' ? (v as (p: T) => T)(cells[idx] as T) : v
+              },
+            ]
+          },
+          useEffect: (fn: () => void) => {
+            fn()
+          },
+        }
+      }
+      throw new Error(`optional ${id}`)
+    }
+
+    const findByAttr = (root: VNode | null | undefined, attr: string, expected?: string): VNode | undefined => {
+      if (!root) return undefined
+      if (attr in root.props && (expected === undefined || String(root.props[attr]) === expected)) {
+        return root
+      }
+      for (const ch of root.children) {
+        const hit = findByAttr(ch, attr, expected)
+        if (hit) return hit
+      }
+      return undefined
+    }
+
+    let nextWriteResult: 'saved' | 'conflict' = 'conflict'
+    const mockApi = {
+      boundWorkspaces: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          workspaceIds: [],
+          localPaths: [],
+          pathBindings: {},
+        },
+      })),
+      list: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          storageId: 'stg_ui_pool',
+          poolName: 'dsh-workspaces',
+          mirrorRootDir: '/tmp/mirrors',
+          items: [
+            {
+              workspaceKey: 'unmounted-mobile-ws',
+              displayTitle: '手机端差旅草稿',
+              storageId: 'stg_ui_pool',
+              storagePrefix: 'workspaces/unmounted-mobile-ws/',
+              mounted: false,
+              workspaceId: null,
+              localPath: null,
+              trackedFileCount: null,
+              lastSyncedAt: null,
+            },
+          ],
+        },
+      })),
+      openOrCreate: vi.fn(),
+      listDirectory: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          workspaceKey: 'unmounted-mobile-ws',
+          storageId: 'stg_ui_pool',
+          dirPath: '',
+          entries: [
+            {
+              name: 'draft.md',
+              relPath: 'draft.md',
+              type: 'file' as const,
+              size: 42,
+              etag: 'etag_v1',
+              lastModified: '2026-12-27T08:00:00Z',
+            },
+          ],
+          nextPageToken: null,
+        },
+      })),
+      readFile: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          workspaceKey: 'unmounted-mobile-ws',
+          storageId: 'stg_ui_pool',
+          filePath: 'draft.md',
+          editable: true,
+          nonEditableReason: null,
+          content: '# Old Heading\nBody text\n',
+          size: 24,
+          etag: 'etag_v1',
+          contentType: 'text/markdown; charset=utf-8',
+        },
+      })),
+      writeFile: vi.fn(async (input: { content: string; expectedEtag?: string }) => {
+        if (nextWriteResult === 'conflict' && input.expectedEtag) {
+          return {
+            ok: true as const,
+            value: {
+              status: 'conflict' as const,
+              workspaceKey: 'unmounted-mobile-ws',
+              storageId: 'stg_ui_pool',
+              filePath: 'draft.md',
+              size: 30,
+              etag: 'etag_remote_v2',
+              localMirrored: false,
+              conflictReason: 'etag-mismatch' as const,
+              currentContent: '# Concurrent Heading\n',
+            },
+          }
+        }
+        return {
+          ok: true as const,
+          value: {
+            status: 'saved' as const,
+            workspaceKey: 'unmounted-mobile-ws',
+            storageId: 'stg_ui_pool',
+            filePath: 'draft.md',
+            size: input.content.length,
+            etag: 'etag_saved_v3',
+            localMirrored: false,
+            conflictReason: null,
+            currentContent: null,
+          },
+        }
+      }),
+      listSkills: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          workspaceKey: 'unmounted-mobile-ws',
+          instructionFiles: ['AGENTS.md'],
+          workspaceSkills: [
+            {
+              name: 'sql-checker',
+              description: 'Check SQL',
+              source: 'project-dsh',
+              relPath: '.dsh/skills/sql-checker/SKILL.md',
+              sandboxPath: '/mnt/buckets/workspace/.dsh/skills/sql-checker/SKILL.md',
+              modelInvocable: true,
+              userInvocable: true,
+            },
+          ],
+          hostSkills: [
+            {
+              name: 'pdf',
+              description: 'PDF toolkit',
+              source: 'user-agents',
+              alreadyInWorkspace: false,
+            },
+          ],
+        },
+      })),
+      importSkill: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          workspaceKey: 'unmounted-mobile-ws',
+          skillName: 'pdf',
+          sandboxSkillPath: '/mnt/buckets/workspace/.agents/skills/pdf/SKILL.md',
+          uploadedFileCount: 3,
+          totalBytes: 2048,
+        },
+      })),
+    }
+
+    const plugin = entry.factory(req)
+    const registered = new Map<string, (props: Record<string, unknown>) => VNode>()
+    plugin.apply({
+      effect: (fn: () => unknown) => {
+        fn()
+      },
+      sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} }, binding: () => undefined },
+      modelDirectories: {
+        directoryFor: () => ({
+          store: {
+            getSnapshot: () => ({ groups: [], failures: [], current: null, routable: null }),
+            subscribe: () => () => {},
+            set: () => {},
+          },
+          load: async () => ({ groups: [], failures: [], current: null, routable: null }),
+        }),
+      },
+      remote: {
+        $mount: vi.fn(async () => async () => {}),
+        qoderCloudWorkspaces: mockApi,
+      },
+      slots: {
+        inject: (_name: string, mount: () => void) => mount(),
+        register: (opts: { id: string }, comp: (props: Record<string, unknown>) => unknown) => {
+          registered.set(opts.id, comp as (props: Record<string, unknown>) => VNode)
+          return () => {}
+        },
+      },
+    })
+
+    const Hero = registered.get('qoder-cloud-agents-cloud-workspaces-hero')!
+    const renderHero = () => {
+      cursor = 0
+      return Hero({})
+    }
+
+    // 1. Open workspace picker and click "📄 文件" on unmounted "仅在云端" workspace (without openOrCreate!)
+    let tree = renderHero()
+    ;(findByAttr(tree, 'data-cloud-workspace-trigger', 'hero')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    const filesBtnOnRow = findByAttr(tree, 'data-cloud-workspace-files', 'unmounted-mobile-ws')
+    expect(filesBtnOnRow).toBeDefined()
+    ;(filesBtnOnRow!.props.onClick as () => void)()
+    await sleep(10)
+    expect(mockApi.openOrCreate).not.toHaveBeenCalled()
+    expect(mockApi.listDirectory).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceKey: 'unmounted-mobile-ws', dirPath: '' }),
+    )
+
+    // 2. Click draft.md -> edit -> save -> hits ETag conflict banner -> force overwrite succeeds!
+    tree = renderHero()
+    expect(findByAttr(tree, 'data-zero-sandbox-badge', 'true')?.text).toContain('0 沙箱唤醒')
+    ;(findByAttr(tree, 'data-cloud-file-node', 'draft.md')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    const editor = findByAttr(tree, 'data-cloud-files-editor', 'true')!
+    expect(editor.props.value).toBe('# Old Heading\nBody text\n')
+    ;(editor.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: '# Updated Mobile Heading\nBody text\n' },
+    })
+    tree = renderHero()
+    expect(findByAttr(tree, 'data-cloud-files-dirty', 'true')).toBeDefined()
+    ;(findByAttr(tree, 'data-cloud-files-save-btn', 'true')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    expect(findByAttr(tree, 'data-cloud-files-conflict-banner', 'true')).toBeDefined()
+
+    // Force overwrite resolves conflict and shows 0-sandbox saved badge:
+    ;(findByAttr(tree, 'data-cloud-files-conflict-overwrite', 'true')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    expect(findByAttr(tree, 'data-cloud-files-saved-badge', 'true')?.text).toContain('0 沙箱唤醒')
+    nextWriteResult = 'saved'
+
+    // 3. Switch to "🧩 Skills 与项目指令" tab and import host global skill `pdf` with 0 sandboxes:
+    ;(findByAttr(tree, 'data-cloud-files-tab', 'skills')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    expect(findByAttr(tree, 'data-cloud-workspace-skill', 'sql-checker')).toBeDefined()
+    ;(findByAttr(tree, 'data-cloud-skills-import', 'pdf')!.props.onClick as () => void)()
+    await sleep(10)
+    tree = renderHero()
+    expect(mockApi.importSkill).toHaveBeenCalledWith({
+      workspaceKey: 'unmounted-mobile-ws',
+      skillName: 'pdf',
+    })
+    expect(findByAttr(tree, 'data-cloud-skills-imported-toast', 'true')?.text).toContain('pdf')
   })
 })
