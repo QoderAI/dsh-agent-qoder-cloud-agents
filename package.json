@@ -2,7 +2,7 @@
   "name": "@qoder-ai/dsh-agent-qoder-cloud-agents",
   "description": "Qoder Cloud Agents kernel driver and local Web/Desktop bundle for DeepSeek Harness",
   "homepage": "https://github.com/QoderAI/dsh-agent-qoder-cloud-agents#readme",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git"
@@ -75,7 +75,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.3.0-rc.1 <=0.3.0-rc.4"
+    "dsh": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && tsdown",
@@ -85,19 +85,19 @@
     "prepack": "npm run check:naming && npm run build"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-agent": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-credentials": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-scope": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-session": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-session-data": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-session-persistence": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-session-projection": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-session-store": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-system-prompt": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1 <=0.3.0-rc.4",
-    "@deepseek-ai/schemastery": "~3.20.0"
+    "@deepseek-ai/cordis": "~4.2.0 || ~4.3.0",
+    "@deepseek-ai/dsh-agent": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-credentials": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-scope": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session-data": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session-persistence": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session-projection": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session-store": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/schemastery": "~3.20.0 || ~3.21.0"
   },
   "dependencies": {
     "@deepseek-ai/dsh-brand": "0.3.0-rc.2",

@@ -1705,6 +1705,61 @@ describe('QoderCloudAgentLoop full Cordis integration', () => {
     }
   })
 
+  it('implements DSH 0.4.x unified AgentFactory.start(ownerCtx, request) for create, resume, and data plus Agent.wake()', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-qoder-v04-start-'))
+    tempDirs.push(dir)
+    const { ctx, transport } = await createRoutingHarness({ persistenceDir: dir })
+    try {
+      const loop = (ctx as unknown as { agentLoop: InstanceType<typeof QoderCloudAgentLoop> }).agentLoop
+      const sessionId = brandString<SessionId>('v04-start-session')
+
+      // 1. Unified start({ kind: 'create' }) + inject() + wake()
+      const created = await loop.start(ctx, {
+        kind: 'create',
+        sessionId,
+        meta: { agentPreset: 'qoder-local' },
+      })
+      transport.enqueueReply('wake-reply', 'Woken via 0.4.x wake()')
+      created.agent.inject(userInput('Queued without immediate wakeup'))
+      expect(created.agent.status).toBe('idle')
+      ;(created.agent as unknown as { wake(): void }).wake()
+      await created.agent.whenIdle()
+      expect(created.agent.session.deriveMessages().at(-1)).toMatchObject({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Woken via 0.4.x wake()' }],
+      })
+      const cut = created.agent.session.snapshotEvents().find(event => event.type === 'turn/end')!
+      const forkData = await created.agent.session.readonlyView().fork(brandString<SessionId>('v04-fork-data'), {
+        at: cut.seq,
+      })
+      await created.dispose()
+
+      // 2. Unified start({ kind: 'resume', sessionId })
+      const resumed = await loop.start(ctx, {
+        kind: 'resume',
+        sessionId,
+      })
+      transport.enqueueReply('resumed-reply', 'Resumed via 0.4.x start(resume)')
+      resumed.agent.followup(userInput('Continue after resume'))
+      await resumed.agent.whenIdle()
+      expect(resumed.agent.session.deriveMessages().at(-1)).toMatchObject({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Resumed via 0.4.x start(resume)' }],
+      })
+      await resumed.dispose()
+
+      // 3. Unified start({ kind: 'data', data })
+      const fromData = await loop.start(ctx, {
+        kind: 'data',
+        data: forkData,
+      })
+      expect(fromData.agent.id).toBe('v04-fork-data')
+      await fromData.dispose()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   const supportedDshRange = (JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { engines: { dsh: string } }).engines.dsh
@@ -1745,7 +1800,11 @@ describe('QoderCloudAgentLoop full Cordis integration', () => {
       const row = (yaml: string) => yaml.split(/(?=^- id: )/m).find(entry => entry.startsWith(`- id: preset-${preset}\n`))
       const original = row(stock.stdout)
       expect(original).toContain('@deepseek-ai/dsh-compaction-basic')
-      expect(original).toContain(preset === 'standard' ? '@deepseek-ai/dsh-tool-workflow' : '@deepseek-ai/dsh-tool-registry-ptc')
+      expect(original).toMatch(
+        preset === 'standard'
+          ? /@deepseek-ai\/dsh-tool-(?:workflow|cordis)/
+          : /@deepseek-ai\/dsh-tool-registry-ptc/,
+      )
       expect(row(dump.stdout)).toEqual(original)
     }
     const stockChat = stock.stdout.match(/^- id: preset-chat\n(?:[ \t]+.*\n)*/m)?.[0]

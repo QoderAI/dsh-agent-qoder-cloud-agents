@@ -75,6 +75,7 @@ interface HandoffView {
   readonly conflictCount?: number | null
   readonly fileCount: number | null
   readonly hostBrowserEnabled?: boolean | null
+  readonly hostComputerUseEnabled?: boolean | null
   readonly updatedAt: string | null
 }
 
@@ -2895,6 +2896,31 @@ function factory(require: BrowserRequire) {
           )
         : null
 
+      const hostCuaMounted = handoff?.hostComputerUseEnabled === true
+      const hostCuaBtn = h(
+        'button',
+        {
+          type: 'button',
+          'data-workspace-action': 'host-cua',
+          'data-host-cua-mounted': hostCuaMounted ? 'true' : 'false',
+          disabled: busy,
+          title: hostCuaMounted
+            ? '本机电脑操作 (DSH 原生 CUA 四级无障碍引擎) 已挂载，云端推理可直接回调本机 cua_run_code 操作桌面应用与截取窗口；点击卸载恢复纯云端合盖自治（/cua mount off）'
+            : '在线混合挂载本机电脑操作 (Computer Use)：代码仍在云沙箱 /mnt/buckets/workspace 执行，同时允许云端推理调用本机 DSH 原生 CUA 四级无障碍引擎操作桌面应用（/cua mount on）',
+          onClick: () => dispatchLine(hostCuaMounted ? '/cua mount off' : '/cua mount on'),
+          style: hostCuaMounted
+            ? {
+                ...baseButtonStyle,
+                borderColor: 'rgba(124, 58, 237, 0.45)',
+                background: 'rgba(124, 58, 237, 0.11)',
+                color: '#6D28D9',
+                fontWeight: 600,
+              }
+            : baseButtonStyle,
+        },
+        hostCuaMounted ? '🖥️ 电脑操作: 已挂载' : '🖥️ 挂载电脑操作',
+      )
+
       return h(
         'span',
         {
@@ -2907,6 +2933,7 @@ function factory(require: BrowserRequire) {
         statusBtn,
         hostBrowserBtn,
         ssoLoginBtn,
+        hostCuaBtn,
         filesPortal,
       )
     }

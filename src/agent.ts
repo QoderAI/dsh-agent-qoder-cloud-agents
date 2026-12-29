@@ -79,6 +79,12 @@ import {
 import { recordCredits } from './credits.ts'
 import { HandoffTracker, type HandoffExecutionMode, type HandoffStateRecord } from './handoff-state.ts'
 import { LOCAL_BROWSER_TOOL_NAME } from './local-browser-tool.ts'
+import {
+  CUA_RUN_CODE_TOOL_NAME,
+  extractHostCuaPromptSupplement,
+  isHostCuaToolName,
+  releaseHostCuaHeldInputsBestEffort,
+} from './local-cua.ts'
 import { isCloudWorkspacePreset } from './preset-routing.ts'
 import {
   CLOUD_BUNDLE_MOUNT_PATH,
@@ -219,6 +225,7 @@ export interface CloudWorkspaceStatusView {
   readonly activeLeaseSessionId?: string
   readonly queuedTurnCount: number
   readonly hostBrowserEnabled?: boolean
+  readonly hostComputerUseEnabled?: boolean
   readonly instructionFiles?: readonly string[]
   readonly workspaceSkills?: readonly string[]
 }
@@ -226,8 +233,13 @@ export interface CloudWorkspaceStatusView {
 export function buildCloudWorkspaceSystemPrompt(
   identity: CloudWorkspaceIdentity,
   discovered?: DiscoveredCloudWorkspaceContext,
-  options?: { readonly hostBrowserEnabled?: boolean },
+  options?: {
+    readonly hostBrowserEnabled?: boolean
+    readonly hostComputerUseEnabled?: boolean
+    readonly cuaPromptSupplement?: string
+  },
 ): string {
+  const nextRuleNum = options?.hostBrowserEnabled ? 6 : 5
   const base = [
     `You are a coding agent powered by Qoder Cloud Agents operating inside a persistent, synchronized Cloud Workspace ("${identity.workspaceName}", key "${identity.workspaceKey}").`,
     `CRITICAL WORKING DIRECTORY & MOUNT INVARIANTS:`,
@@ -240,9 +252,16 @@ export function buildCloudWorkspaceSystemPrompt(
           `5. HYBRID HOST OFFICE-NETWORK BROWSER MOUNTED (\`${LOCAL_BROWSER_TOOL_NAME}\`): While your code & shell tools run inside this cloud sandbox at \`${CLOUD_WORKSPACE_MOUNT_DIR}\`, the user's local host browser is actively mounted via \`${LOCAL_BROWSER_TOOL_NAME}\`. Use \`${LOCAL_BROWSER_TOOL_NAME}\` whenever you need to inspect or interact with corporate intranet / VPN / SSO-protected pages, \`localhost\`/\`127.0.0.1\` services on the user's machine, or authenticated internal dashboards unreachable from public cloud.`,
         ]
       : []),
+    ...(options?.hostComputerUseEnabled
+      ? [
+          `${nextRuleNum}. HYBRID HOST COMPUTER USE MOUNTED (\`${CUA_RUN_CODE_TOOL_NAME}\`): The user's local macOS/Windows desktop Computer Use engine (DeepSeek Harness native 4-level Accessibility & window-scoped screenshot CUA) is mounted on this session. Keep all project file edits and shell commands inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\`, and use \`${CUA_RUN_CODE_TOOL_NAME}\` whenever you need to inspect or operate native desktop applications on the user's computer (starting at Level 4 background Accessibility operations without stealing focus or moving the system mouse).`,
+        ]
+      : []),
   ].join('\n')
-  const supplement = discovered?.promptSupplement?.trim()
-  return supplement ? `${base}\n\n${supplement}` : base
+  const tail = [discovered?.promptSupplement?.trim(), options?.cuaPromptSupplement?.trim()]
+    .filter((s): s is string => Boolean(s && s.length > 0))
+    .join('\n\n')
+  return tail ? `${base}\n\n${tail}` : base
 }
 
 function summarizeRecentConversation(messages: readonly Message[], maxChars = 10_000): string {
@@ -360,15 +379,25 @@ export class QoderCloudAgent implements Agent {
     return this.handoff.hostBrowserEnabled
   }
 
-  /** Enable or disable hybrid host office-network browser mounting (`local_browser`) on this session. */
-  async setHostBrowserEnabled(enabled: boolean): Promise<HandoffStateRecord> {
+  /** Whether hybrid host Computer Use (`cua_run_code` / `cua`) mounting is enabled on this session. */
+  get hostComputerUseEnabled(): boolean {
+    return this.handoff.hostComputerUseEnabled
+  }
+
+  private async updateHostMountFlags(patch: {
+    readonly hostBrowserEnabled?: boolean
+    readonly hostComputerUseEnabled?: boolean
+  }): Promise<HandoffStateRecord> {
     this.syncedAgentFingerprint = undefined
     const existing = this.handoff.state
     if (existing) {
       const { localSessionId: _localId, updatedAt: _updatedAt, ...rest } = existing
       return this.handoff.save({
         ...rest,
-        hostBrowserEnabled: enabled,
+        ...(patch.hostBrowserEnabled !== undefined ? { hostBrowserEnabled: patch.hostBrowserEnabled } : {}),
+        ...(patch.hostComputerUseEnabled !== undefined
+          ? { hostComputerUseEnabled: patch.hostComputerUseEnabled }
+          : {}),
       })
     }
     const identity = this.deps.workspaceCoordinators
@@ -385,8 +414,21 @@ export class QoderCloudAgent implements Agent {
             storagePrefix: identity.storagePrefix,
           }
         : {}),
-      hostBrowserEnabled: enabled,
+      ...(patch.hostBrowserEnabled !== undefined ? { hostBrowserEnabled: patch.hostBrowserEnabled } : {}),
+      ...(patch.hostComputerUseEnabled !== undefined
+        ? { hostComputerUseEnabled: patch.hostComputerUseEnabled }
+        : {}),
     })
+  }
+
+  /** Enable or disable hybrid host office-network browser mounting (`local_browser`) on this session. */
+  async setHostBrowserEnabled(enabled: boolean): Promise<HandoffStateRecord> {
+    return this.updateHostMountFlags({ hostBrowserEnabled: enabled })
+  }
+
+  /** Enable or disable hybrid host Computer Use mounting (`cua_run_code` / `cua`) on this session. */
+  async setHostComputerUseEnabled(enabled: boolean): Promise<HandoffStateRecord> {
+    return this.updateHostMountFlags({ hostComputerUseEnabled: enabled })
   }
 
   private ensureWorkspaceCoordinator(): CloudWorkspaceCoordinator {
@@ -444,6 +486,7 @@ export class QoderCloudAgent implements Agent {
       activeLeaseSessionId: coord?.activeLeaseSessionId,
       queuedTurnCount: coord?.queuedTurnCount ?? 0,
       hostBrowserEnabled: this.handoff.hostBrowserEnabled,
+      hostComputerUseEnabled: this.handoff.hostComputerUseEnabled,
       ...(this.lastDiscoveredWorkspaceContext
         ? {
             instructionFiles: this.lastDiscoveredWorkspaceContext.instructionFiles.map(f => f.relPath),
@@ -482,6 +525,7 @@ export class QoderCloudAgent implements Agent {
         conflictCount: sync.conflicts.length + sync.unresolvedConflicts.length,
         fileCount: sync.totalTrackedFiles,
         ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
+        ...(this.handoff.hostComputerUseEnabled ? { hostComputerUseEnabled: true } : {}),
         ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
       })
     }
@@ -494,8 +538,9 @@ export class QoderCloudAgent implements Agent {
       this.remoteSessionId = this.handoff.state.remoteSessionId
       this.lastEventId = this.handoff.state.lastEventId
       this.syncedAgentFingerprint = undefined
+      const hasHybridHostTools = this.handoff.hostBrowserEnabled || this.handoff.hostComputerUseEnabled
       this.pendingToolResultsToFlush =
-        this.handoff.isCloudMode || (this.handoff.isCloudWorkspaceMode && !this.handoff.hostBrowserEnabled)
+        this.handoff.isCloudMode || (this.handoff.isCloudWorkspaceMode && !hasHybridHostTools)
           ? []
           : this.delivery.recover(this.remoteSessionId)
       return
@@ -936,10 +981,16 @@ export class QoderCloudAgent implements Agent {
     this.send(input, 'next-step', false)
   }
 
+  wake(): void {
+    if (!this.inbox.hasPending || this.lifetimeSignal.aborted) return
+    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
+  }
+
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
     try {
       if (!options.keepInbox) this.inbox.clear()
     } finally {
+      releaseHostCuaHeldInputsBestEffort(this.loopCtx, this)
       if (this.phase.kind !== 'idle') {
         if (!options.keepInbox) this.phase.wakeRequested = false
         this.phase.abort.abort(cause)
@@ -1068,10 +1119,18 @@ export class QoderCloudAgent implements Agent {
         }
       }
       if (cloudWorkspace) {
-        if (!this.handoff.hostBrowserEnabled) return { getAll: () => [] }
+        const wantBrowser = this.handoff.hostBrowserEnabled
+        const wantCua = this.handoff.hostComputerUseEnabled
+        if (!wantBrowser && !wantCua) return { getAll: () => [] }
         return {
           getAll: (scope?: Agent) =>
-            this.loopCtx.tools.getAll(scope).filter(def => def.name === LOCAL_BROWSER_TOOL_NAME),
+            this.loopCtx.tools
+              .getAll(scope)
+              .filter(
+                def =>
+                  (wantBrowser && def.name === LOCAL_BROWSER_TOOL_NAME) ||
+                  (wantCua && isHostCuaToolName(def.name)),
+              ),
         }
       }
       if (this.handoff.isCloudMode) return { getAll: () => [] }
@@ -1183,6 +1242,7 @@ export class QoderCloudAgent implements Agent {
         target = 'next-step'
       }
     } catch (error: unknown) {
+      releaseHostCuaHeldInputsBestEffort(this.loopCtx, this)
       this.inbox.returnClaims()
       const cause = abortedCancelCause(signal)
       if (cause !== undefined) {
@@ -1245,6 +1305,7 @@ export class QoderCloudAgent implements Agent {
           conflictCount: leased.postSync.conflicts.length + leased.postSync.unresolvedConflicts.length,
           fileCount: leased.postSync.totalTrackedFiles,
           ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
+          ...(this.handoff.hostComputerUseEnabled ? { hostComputerUseEnabled: true } : {}),
           ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
         })
       }
@@ -1291,13 +1352,19 @@ export class QoderCloudAgent implements Agent {
     signal: AbortSignal,
   ): Promise<StepEndReason | null> {
     const { assembly, webOnly } = decision
-    const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
+    const wantHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
+    const wantHostCuaInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostComputerUseEnabled)
+    const allowHostCustomToolsInCloud = wantHostBrowserInCloud || wantHostCuaInCloud
     // A plugin may contribute schemas directly, outside the DSH tool registry.
     const tools = webOnly
       ? []
       : cloudSandbox
-        ? allowHostBrowserInCloud
-          ? assembly.tools.filter(tool => tool.name === LOCAL_BROWSER_TOOL_NAME)
+        ? allowHostCustomToolsInCloud
+          ? assembly.tools.filter(
+              tool =>
+                (wantHostBrowserInCloud && tool.name === LOCAL_BROWSER_TOOL_NAME) ||
+                (wantHostCuaInCloud && isHostCuaToolName(tool.name)),
+            )
           : []
         : assembly.tools
     let firstAttempt = true
@@ -1355,7 +1422,7 @@ export class QoderCloudAgent implements Agent {
             cloudSandbox,
             admittedStepMessages,
             signal,
-            cloudWorkspaceCtx,
+            cloudWorkspaceCtx ? { ...cloudWorkspaceCtx, assembly } : undefined,
           )
         : undefined
       if (cloud === null) return { kind: 'completed' }
@@ -1370,6 +1437,8 @@ export class QoderCloudAgent implements Agent {
       )
 
       let started = false
+      const attemptStartTime = Date.now()
+      let attemptEndTime = attemptStartTime
       let pendingToolIds: readonly string[] = []
       try {
         signal.throwIfAborted()
@@ -1385,7 +1454,7 @@ export class QoderCloudAgent implements Agent {
             settledToolEventIds: [...this.delivery.confirmed],
             syncedAgentFingerprint: this.syncedAgentFingerprint ?? 'cloud-sandbox',
             cloudSandbox,
-            allowHostCustomTools: allowHostBrowserInCloud,
+            allowHostCustomTools: allowHostCustomToolsInCloud,
             signal,
             onChunk: chunk => { live.push(chunk) },
             onTotalCredits: (total, remoteId) => recordCredits(this.session, total, remoteId),
@@ -1410,6 +1479,7 @@ export class QoderCloudAgent implements Agent {
             live.push(chunk)
           }
         }
+        attemptEndTime = Math.max(attemptStartTime, Date.now())
         signal.throwIfAborted()
       } catch (error: unknown) {
         if (!started) throw error
@@ -1464,6 +1534,50 @@ export class QoderCloudAgent implements Agent {
             'assistant/attempt',
             () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
           )
+        }
+        if (!cloud) {
+          type RequestFinishDecision =
+            | { readonly kind: 'retry'; readonly beforeResend?: () => Promise<void> }
+            | undefined
+          const finishAction = await (
+            this.dispatch as unknown as {
+              waterfall(
+                event: 'agent/request-finish',
+                payload: Record<string, unknown>,
+                fallback: () => Promise<RequestFinishDecision>,
+              ): Promise<RequestFinishDecision>
+            }
+          ).waterfall(
+            'agent/request-finish',
+            {
+              turn,
+              step,
+              attemptId: live.attemptId,
+              config,
+              reason: finish,
+              ...(live.usage === undefined ? {} : { usage: live.usage }),
+              startTime: attemptStartTime,
+              endTime: attemptEndTime,
+              retryPolicy: preparedCall.retryPolicy,
+              signal,
+            },
+            () => Promise.resolve<RequestFinishDecision>(undefined),
+          )
+          signal.throwIfAborted()
+          if (finishAction?.kind === 'retry') {
+            if (!live.ended) {
+              live.settle(
+                'assistant/attempt',
+                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+              )
+            }
+            signal.throwIfAborted()
+            await finishAction.beforeResend?.()
+            signal.throwIfAborted()
+            continue
+          }
+        }
+        if (finish.kind === 'error' || finish.kind === 'aborted') {
           if (finish.kind === 'aborted') {
             if (this.phase.kind === 'running') {
               this.phase.abort.abort({ kind: 'hook', reason: 'Model request cancelled' })
@@ -1593,12 +1707,15 @@ export class QoderCloudAgent implements Agent {
     cloudWorkspaceCtx?: {
       readonly preSync: CloudWorkspaceSyncSummary
       readonly binding: CloudWorkspaceBindingInfo
+      readonly assembly?: PromptAssembly
       readonly systemPrompt?: string
     },
   ) {
     const { config } = prepared
     const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
-    const customTools = cloudSandbox && !allowHostBrowserInCloud ? [] : toCustomTools(tools)
+    const allowHostCuaInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostComputerUseEnabled)
+    const allowHostCustomToolsInCloud = allowHostBrowserInCloud || allowHostCuaInCloud
+    const customTools = cloudSandbox && !allowHostCustomToolsInCloud ? [] : toCustomTools(tools)
     const client = await this.deps.resolveClient(signal)
     let cloudWorkspacePrompt: string | undefined
     if (cloudWorkspaceCtx) {
@@ -1619,15 +1736,23 @@ export class QoderCloudAgent implements Agent {
         ).catch(() => undefined)
       }
       this.lastDiscoveredWorkspaceContext = discovered
+      const cuaToolMounted = allowHostCuaInCloud && tools.some(t => isHostCuaToolName(t.name))
+      const cuaPromptSupplement =
+        cuaToolMounted && cloudWorkspaceCtx.assembly
+          ? await extractHostCuaPromptSupplement(this.loopCtx, this, cloudWorkspaceCtx.assembly, signal)
+          : undefined
       cloudWorkspacePrompt = buildCloudWorkspaceSystemPrompt(identity, discovered, {
         hostBrowserEnabled: allowHostBrowserInCloud,
+        hostComputerUseEnabled: cuaToolMounted,
+        cuaPromptSupplement,
       })
     }
     const promptHash = cloudWorkspacePrompt
       ? sha256Hex(new TextEncoder().encode(cloudWorkspacePrompt)).slice(0, 16)
       : ''
+    const customToolKey = customTools.map(t => t.name).sort().join(',')
     const fingerprint = cloudWorkspaceCtx
-      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}:${promptHash}:hb=${allowHostBrowserInCloud ? 1 : 0}`
+      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}:${promptHash}:hb=${allowHostBrowserInCloud ? 1 : 0}:cua=${allowHostCuaInCloud ? 1 : 0}:${customToolKey}`
       : cloudSandbox
         ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
         : fingerprintSessionAgentState({
@@ -1639,7 +1764,7 @@ export class QoderCloudAgent implements Agent {
           })
     const newContent = () => new ManagedContent(this.ctx, client, signal, {
       vision: prepared.inputModalities?.includes('image') === true,
-      workspace: (!webOnly && !cloudSandbox) || allowHostBrowserInCloud,
+      workspace: (!webOnly && !cloudSandbox) || allowHostCustomToolsInCloud,
       checkPreset: () => this.assertTurnPreset(),
     })
     const subscription = await this.dispatchToRemoteSession(
@@ -1762,6 +1887,7 @@ export class QoderCloudAgent implements Agent {
                 conflictCount: preSync.conflicts.length + preSync.unresolvedConflicts.length,
                 fileCount: preSync.totalTrackedFiles,
                 ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
+                ...(this.handoff.hostComputerUseEnabled ? { hostComputerUseEnabled: true } : {}),
                 ...(priorTranscript
                   ? {
                       pendingBootstrapPrompt: [
@@ -1847,8 +1973,10 @@ export class QoderCloudAgent implements Agent {
 
     this.boundClient = client
     const id = this.remoteSessionId
-    const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
-    const results = cloudSandbox && !allowHostBrowserInCloud ? [] : this.pendingToolResultsToFlush
+    const allowHostCustomToolsInCloud = Boolean(
+      cloudWorkspaceCtx && (this.handoff.hostBrowserEnabled || this.handoff.hostComputerUseEnabled),
+    )
+    const results = cloudSandbox && !allowHostCustomToolsInCloud ? [] : this.pendingToolResultsToFlush
     this.assertTurnPreset()
     let outbound: ManagedAgentsEventParamsUnion[]
     let clearHandoffPreamble = false

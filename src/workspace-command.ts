@@ -26,7 +26,8 @@ const WORKSPACE_USAGE_TEXT = [
   '  /workspace push                        — 仅将本机新增/修改/删除文件增量上传至云端工作区',
   '  /workspace pull                        — 仅将云端工作区新增/修改/删除文件增量拉回本机（冲突自动另存为 *.qoder-cloud-conflict）',
   '  /workspace browser [on|off]            — 在云同步工作区会话中开启/关闭在线混合挂载本机办公网浏览器（等价于 /browser mount）',
-  '  /workspace status                      — 查看当前工作区键、Agentic Storage 空间与前缀、本机浏览器挂载、项目指令/Skills 与写锁状态',
+  '  /workspace cua [on|off]                — 在云同步工作区会话中开启/关闭在线混合挂载本机电脑操作 Computer Use（等价于 /cua mount）',
+  '  /workspace status                      — 查看当前工作区键、Agentic Storage 空间与前缀、本机浏览器/电脑操作挂载、项目指令/Skills 与写锁状态',
 ].join('\n')
 
 function isWorkspaceCapableAgent(agent: Agent): agent is QoderCloudAgent {
@@ -236,6 +237,7 @@ export async function executeWorkspaceCommand(
       ...(info.remoteSessionId ? [`当前远端会话 ID：${info.remoteSessionId}`] : []),
       `多会话协同状态：已关联会话 ${info.attachedSessionCount} 个 · 活跃写锁持有者 ${info.activeLeaseSessionId ?? '空闲'} · 排队回合 ${info.queuedTurnCount}`,
       `本机办公网浏览器：${info.hostBrowserEnabled ? '✅ 已挂载（云端推理可回调本机 local_browser 下探办公网）' : '⚪ 未挂载（运行 /browser mount on 或点击顶栏「🌐 挂载本机浏览器」开启）'}`,
+      `本机电脑操作 (CUA)：${info.hostComputerUseEnabled ? '✅ 已挂载（云端推理可回调本机 cua_run_code 四级无障碍操作桌面应用）' : '⚪ 未挂载（运行 /cua mount on 或点击顶栏「🖥️ 挂载电脑操作」开启）'}`,
       ...(info.instructionFiles && info.instructionFiles.length > 0
         ? [`已注入项目指令：${info.instructionFiles.join(', ')}`]
         : []),
@@ -263,6 +265,23 @@ export async function executeWorkspaceCommand(
       text: nextEnabled
         ? '✅ 已为当前云同步工作区会话开启「🌐 本机浏览器」混合挂载：代码仍在云沙箱 `/mnt/buckets/workspace` 执行，同时云端推理可直接调用本机 `local_browser` 下探办公网（合盖离线前可执行 `/browser mount off` 切回纯云端模式）。'
         : '⚪ 已关闭当前会话的「🌐 本机浏览器」混合挂载，恢复纯云端沙箱自治模式（合盖断连零依赖本机）。',
+    }
+  }
+
+  if (sub === 'cua' || sub === 'computer-use') {
+    const arg = rest.toLowerCase()
+    const nextEnabled =
+      arg === 'on' || arg === 'true' || arg === '1' || arg === 'enable'
+        ? true
+        : arg === 'off' || arg === 'false' || arg === '0' || arg === 'disable'
+          ? false
+          : !agent.hostComputerUseEnabled
+    await agent.setHostComputerUseEnabled(nextEnabled)
+    return {
+      kind: 'success',
+      text: nextEnabled
+        ? '✅ 已为当前云同步工作区会话开启「🖥️ 电脑操作 (Computer Use)」混合挂载：代码仍在云沙箱 `/mnt/buckets/workspace` 执行，同时云端推理可回调本机 `cua_run_code` 四级无障碍操作桌面应用（合盖离线前可执行 `/cua mount off` 切回纯云端模式）。'
+        : '⚪ 已关闭当前会话的「🖥️ 电脑操作」混合挂载，恢复纯云端沙箱自治模式（合盖断连零依赖本机）。',
     }
   }
 

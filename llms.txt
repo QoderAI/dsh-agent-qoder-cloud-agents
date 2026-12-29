@@ -7,7 +7,7 @@
 1. Clone or update repository:
    - SSH: `git clone git@github.com:QoderAI/dsh-agent-qoder-cloud-agents.git`
    - HTTPS: `git clone https://github.com/QoderAI/dsh-agent-qoder-cloud-agents.git`
-2. Install, build, and check pre-flight requirements (Node.js `^24.22.3 || >=26.13.1`, `@deepseek-ai/dsh` in `>=0.3.0-rc.1 <=0.3.0-rc.4`, pnpm, and `QODER_CLOUD_AGENTS_PAT` in `~/.dsh/.env`):
+2. Install, build, and check pre-flight requirements (Node.js `^24.22.3 || >=26.13.1`, `@deepseek-ai/dsh` in `>=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0`, pnpm, and `QODER_CLOUD_AGENTS_PAT` in `~/.dsh/.env`):
    - `npm install && npm run build && node ./lib/bin.js doctor --require-pat`
    - If exit code is `2` (missing PAT), stop and ask the user to configure `QODER_CLOUD_AGENTS_PAT=pt-...` in `~/.dsh/.env` (`chmod 600 ~/.dsh/.env`). Never invent tokens or echo secret values.
 3. Apply any user-requested customization following `AGENTS.md`, then pass all verification gates:
@@ -29,3 +29,4 @@
 - [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
 - [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
 - [src/local-browser-tool.ts](./src/local-browser-tool.ts) & [src/browser-command.ts](./src/browser-command.ts): Host office-network CDP Browser Use engine (`local_browser`, persistent `~/.dsh/qoder-browser-profile` SSO profile + external CDP attach, `tools/pre-execute` guardrails) and `/browser` command.
+- [src/local-cua.ts](./src/local-cua.ts): Native DeepSeek Harness `@deepseek-ai/dsh-cua` Computer Use bridge (`cua_run_code` hybrid cloud workspace mounting, `computer-use:dsh-cua` prompt & skill preload, OS permission diagnostics, held-input cleanup, and `/cua` command).

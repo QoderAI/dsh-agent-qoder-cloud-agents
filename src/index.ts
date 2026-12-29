@@ -116,6 +116,22 @@ import {
 } from './agent.ts'
 import { creditsProjection, type CreditsState } from './credits.ts'
 import { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
+import {
+  COMPUTER_USE_SKILL_NAME,
+  CUA_PROMPT_SECTION_NAME,
+  CUA_RAW_TOOL_NAME,
+  CUA_RUN_CODE_TOOL_NAME,
+  MAX_CLOUD_CUA_PROMPT_SUPPLEMENT_CHARS,
+  executeCuaCommand,
+  extractHostCuaPromptSupplement,
+  inspectHostComputerUseStatus,
+  isHostCuaToolName,
+  registerCuaCommand,
+  releaseHostCuaHeldInputsBestEffort,
+  resetHostCuaProgramEnvironment,
+  type CuaSystemPermissionStatus,
+  type HostComputerUseStatusSummary,
+} from './local-cua.ts'
 import { registerHandoffCommand } from './handoff-command.ts'
 import { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 import {
@@ -307,6 +323,22 @@ export {
 export { executeHandoffCommand, registerHandoffCommand } from './handoff-command.ts'
 export { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 export { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
+export {
+  COMPUTER_USE_SKILL_NAME,
+  CUA_PROMPT_SECTION_NAME,
+  CUA_RAW_TOOL_NAME,
+  CUA_RUN_CODE_TOOL_NAME,
+  MAX_CLOUD_CUA_PROMPT_SUPPLEMENT_CHARS,
+  executeCuaCommand,
+  extractHostCuaPromptSupplement,
+  inspectHostComputerUseStatus,
+  isHostCuaToolName,
+  registerCuaCommand,
+  releaseHostCuaHeldInputsBestEffort,
+  resetHostCuaProgramEnvironment,
+  type CuaSystemPermissionStatus,
+  type HostComputerUseStatusSummary,
+} from './local-cua.ts'
 export {
   BROWSER_ALLOW_HOSTS_ENV_KEY,
   BROWSER_CDP_URL_ENV_KEY,
@@ -721,6 +753,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       registerHandoffCommand(commandCtx)
       registerWorkspaceCommand(commandCtx, this.workspaceCatalog)
       registerBrowserCommand(commandCtx, this.browserManager)
+      registerCuaCommand(commandCtx)
     })
 
     if (
@@ -1226,10 +1259,69 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     return agent
   }
 
+  /**
+   * Unified `AgentFactory.start` entry point introduced in `@deepseek-ai/dsh-agent` 0.4.0-rc.1+.
+   * Coexists alongside `createAgent` / `resume` / `createFromData` so both DSH 0.3.0-rc.* and 0.4.x
+   * `AgentRegistry` implementations dispatch through the exact same lifecycle.
+   */
+  start(
+    ownerCtx: Context,
+    request:
+      | (CreateAgentOptions & { readonly kind: 'create'; readonly sessionId: SessionId })
+      | {
+          readonly kind: 'resume'
+          readonly sessionId?: SessionId
+          readonly resumeSessionId?: SessionId
+          readonly agentOptions?: AgentOptions
+          readonly setup?: AgentSetup
+          readonly signal?: AbortSignal
+        }
+      | {
+          readonly kind: 'data'
+          readonly data: SessionData
+          readonly agentOptions?: AgentOptions
+          readonly setup?: AgentSetup
+          readonly signal?: AbortSignal
+        },
+  ): Promise<AgentHandle> {
+    switch (request.kind) {
+      case 'create':
+        return this.createAgent(ownerCtx, request)
+      case 'resume': {
+        const resumeSessionId = request.sessionId ?? request.resumeSessionId
+        if (!resumeSessionId) {
+          return Promise.reject(new Error('cannot resume: missing sessionId'))
+        }
+        return this.resume(ownerCtx, {
+          resumeSessionId,
+          agentOptions: request.agentOptions,
+          setup: request.setup,
+          signal: request.signal,
+        })
+      }
+      case 'data':
+        return this.createFromData(ownerCtx, request.data, {
+          mode: 'create',
+          agentOptions: request.agentOptions,
+          setup: request.setup,
+          signal: request.signal,
+        })
+    }
+  }
+
   createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
     const { sessionId, meta, seed, inheritedEventCount, parentSource } = options
     return this.acquireSession(ownerCtx, sessionId, { ...options, mode: 'create' }, signal =>
-      this.runtime.ctx.sessionData.create(sessionId, meta, { seed, inheritedEventCount, parentSource, signal }))
+      this.runtime.ctx.sessionData.create(
+        sessionId,
+        meta,
+        {
+          ...(seed === undefined ? {} : { seed }),
+          ...(inheritedEventCount === undefined ? {} : { inheritedEventCount }),
+          ...(parentSource === undefined ? {} : { parentSource }),
+          signal,
+        },
+      ))
   }
 
   async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle> {

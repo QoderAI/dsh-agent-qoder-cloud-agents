@@ -47,7 +47,7 @@
 | **执行面位置** | **双工作区范式**：<br>① `📁 本地工作区`（默认本机直跑 + 按需一键转云端接力）<br>② `☁️ 云同步工作区`（云沙箱挂载 `/mnt/buckets/workspace` 多会话共享） | 全程 Qoder 云端托管容器（`/data/workspace`） |
 | **代码同步方式** | ① 本地工作区：直改本机目录，接力时快照上云 + SHA-256 三方回流<br>② 云同步工作区：**Agentic Storage** 免唤醒沙箱 `ETag + SHA-256` 实时双向同步 | 挂载远端 Git `origin`，改完推送新分支 |
 | **所需令牌** | **仅需 Qoder PAT**（云同步工作区与端云接力均无需 `QODER_GIT_TOKEN`） | Qoder PAT + `QODER_GIT_TOKEN` |
-| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` |
+| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4 \|\| >=0.4.0-rc.1 <0.5.0-0` | `>=0.2.0-0 <0.4.0` |
 | **最佳定位** | **主力本地 IDE 工作台 + 跨端/多会话云端持久化工作区 + 移动合盖接力** | 基于远端 Git 分支异步委派、自动推送远端分支的独立后台任务 |
 
 > **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
@@ -67,7 +67,7 @@
 | **模型目录、推理档位与失效回退** | DeepSeek 账号 / API Key 或自定义第三方供应商 | **✦ 云端增益**<br>实时 `/models` + `Auto` + 推理档位（`Low..Max`） | **✦ 云端增益**<br>同 `qoder-local` | **✦ 云端增益**<br>同 `qoder-local` | 按预设隔离模型菜单；历史会话持久化的模型在当前账号不可用时，发消息前自动对齐回退至可用档位 |
 | **计费可观测与会话标题生成** | 本地统计输入/输出 Tokens；`session-title-llm` 调 LLM 起标题 | **✦ 云端增益 / ⇄ 桥接替换**<br>菜单显示倍率（`0.3×` / `0×`），底栏显示会话累计 **`Credits`** | **✦ 云端增益 / ⇄ 桥接替换**<br>同 `qoder-local` | **✦ 云端增益 / ⇄ 桥接替换**<br>同 `qoder-local` | 累计 `Credits` 按远端 `sessionId` 分桶单调累加（跨端云多次接力或沙箱过期续绑均自动汇总）；标题改用本地确定性生成 |
 | **Shell、文件读写检索与多会话并发保护** | `Standard / PTC` 启用本机 `bash / pwsh`、`jobs`、`fs`、`fs-search` | **✓ 100% 原生继承**<br>直接操作本机工作区 | **✦ 云沙箱内置工具集**<br>操作 `/mnt/buckets/workspace` + FIFO 写锁串行保护 | **安全隔离（禁用）**<br>零本机暴露 | `qoder-local` 经 `local__*` 回环宿主机 `ctx.tools.execute`；`qoder-cloud-workspace` 同工作区多会话通过 FIFO 写锁 + `1.5s` VFS 落盘屏障 + `31s` 目录缓存屏障保障强一致 |
-| **文档套件、产物展示、桌面操作与插件管理** | `dsh-tool-document`（Office / PDF）、`present`、`cua`、`plugin-manager` | **✓ 100% 原生继承** | 云沙箱 Linux 工具链（产物同步回本机镜像） | **安全隔离（禁用）** | 本地工作区自动挂载宿主机工具（单会话上限 **127 个**本机工具 + 1 个禁用的内置工具集声明） |
+| **文档套件、产物展示、本机桌面操作（Computer Use）与插件管理** | `dsh-tool-document`（Office / PDF）、`present`、`dsh-cua`（`cua_run_code` 四级无障碍桌面操作）、`plugin-manager` | **✓ 100% 原生继承**<br>自动接入 `dsh-cua` + `/cua` 状态诊断与 REPL 重置 | **✦ 云沙箱工具链 + 按需混合挂载本机电脑操作**<br>一键 **`🖥️ 挂载电脑操作`** 回调本机 `cua_run_code` | **安全隔离（禁用）** | 深度复用 DSH 原生 `@deepseek-ai/dsh-cua`（L4 后台无障碍树直读触发零抢鼠标、按应用 Bundle ID 授权、窗口级截图对齐回传）；云工作区开启混合挂载后自动预载 `computer-use` 规范与 `cua` API 参考 |
 | **规划与多轮自驱（`Plan`、`/goal`、`AGENTS.md`、`Skills`、`Todo`、`AskUser`）** | `Standard / PTC` 原生支持 | **✓ 100% 原生继承** | **✦ 项目指令与 Skills 自动挂载热注入**<br>支持 `/goal`、`AGENTS.md`、`.agents/skills` 与 `/workspace import-skill` | 仅纯对话问答 | 云工作区自动扫描项目内 `AGENTS.md`（≤ `32 KiB`）与 `.dsh/skills` / `.agents/skills` / `.qoder/skills`（总补充 ≤ `64 KiB`）按 SHA-256 指纹热更注入 `/mnt/buckets/workspace/...`，支持合盖离线自闭环执行与一键零沙箱导入本机全局 Skills |
 | **MCP（本地 `stdio` / 企业内网）、子智能体、Team 与定时任务** | `dsh-mcp-manager`、`subagent`、`agent-team`、`schedule` | **✓ 原生继承（子代理走 `spawn`）** | 云沙箱环境执行（支持定时任务触发） | **安全隔离（禁用）** | `qoder-local` 下 `mcp__*` 自动转义为 `local__mcp__*` 直连本机 VPN 与内网服务 |
 | **联网搜索、网页抓取与本机办公网 Browser Use** | 宿主 `dsh-tool-web`（需配置搜索凭据，无内置办公网 CDP 浏览器） | **✦ 云端增益 + 本机下探**<br>宿主 `dsh-tool-web` + **`local_browser`**（本机 Chrome/Edge CDP · 持久化 SSO） | **✦ 云端公网 + 按需混合挂载本机浏览器**<br>云沙箱原生联网 + 一键 **`🌐 挂载本机浏览器`** 下探办公网 | **✦ 云端增益**<br>免配 Key 启用云端 `WebSearch` + `WebFetch` | `local_browser` 流量 100% 从本机网卡/VPN 发出，复用 `~/.dsh/qoder-browser-profile` 企业 SSO Cookie（支持 `@e1` 交互快照与视觉截图回传）；`qoder-cloud-workspace` 开启混合挂载后同时启用 `agent_toolset_20260401 + local_browser` |
@@ -81,7 +81,7 @@
 ### 1. 环境前置要求
 
 - **Node.js**：`^24.22.3 || >=26.13.1`
-- **DeepSeek Harness（`dsh`）**：`>=0.3.0-rc.1 <=0.3.0-rc.4`（可通过 `dsh --version` 查看；安装或升级指定版本：`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`）
+- **DeepSeek Harness（`dsh`）**：`>=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0`（可通过 `dsh --version` 查看；安装或升级推荐版本：`npm install -g @deepseek-ai/dsh@0.4.0-rc.1`）
 - **Qoder 个人访问令牌（PAT）**：在 [Qoder 控制台](https://qoder.com) 的 **Personal Access Tokens** 页面创建，形如 `pt-...`。
 
 ### 2. 安装插件（三种方式任选其一）
@@ -174,6 +174,7 @@ chmod 600 ~/.dsh/.env
 | **`📊 状态`**（云工作区底栏/顶栏） | `/workspace status` | 查看当前工作区标识、存储池 `stg_*` 与前缀、云环境 ID、本机浏览器挂载态、已同步文件数、`epoch` 与多会话写锁排队状态 |
 | **`🌐 挂载本机浏览器` ⇄ `🌐 本机浏览器: 已挂载`**（云工作区底栏/顶栏） | `/browser mount [on\|off]` · `/workspace browser [on\|off]` | 在线混合挂载：保持代码与 Shell 在云沙箱 `/mnt/buckets/workspace` 执行，同时向当前会话挂载本机 `local_browser` 工具下探办公网/SSO 页面；关闭后即恢复 0 本机依赖的纯云端合盖自治模式 |
 | **`🔑 办公网登录`**（已挂载时显示） | `/browser login [url]` | 在本机弹出有头浏览器窗口（复用 `~/.dsh/qoder-browser-profile`），扫码完成企业 SSO 登录后持久保存 Cookie，后续无头/有头调用自动复用登录态 |
+| **`🖥️ 挂载电脑操作` ⇄ `🖥️ 电脑操作: 已挂载`**（云工作区底栏/顶栏） | `/cua mount [on\|off]` · `/workspace cua [on\|off]` | 在线混合挂载本机 **Computer Use**（DSH 原生 `dsh-cua` 四级无障碍引擎）：代码在云沙箱 `/mnt/buckets/workspace` 执行，同时允许云端推理回调本机 `cua_run_code` 操作桌面应用并回传窗口截图（可与 `🌐 本机浏览器` 同时挂载；支持 `/cua status` 权限自检与 `/cua reset` 释放键鼠/重置 REPL） |
 
 **同步配额与安全边界**：
 - **零工作树污染**：同步基线清单（`<key>.json`）与跨设备显式前缀绑定表（`_bindings.json`）集中存储在 `~/.dsh/storages/qoder-cloud-workspaces/`，绝不写入用户项目目录或污染 `git status`。
@@ -263,6 +264,7 @@ chmod 600 ~/.dsh/.env
 | [`src/remote-delivery.ts`](./src/remote-delivery.ts) / [`src/runtime-context.ts`](./src/runtime-context.ts) | 本地-云端会话绑定持久化、工具回执幂等恢复与 `inspectRemoteSessionLineage` 分叉血缘隔离 |
 | [`src/managed-content.ts`](./src/managed-content.ts) | 用户消息与工具结果中的多模态图片预算控制（内联 Base64 vs Qoder Files API 上传） |
 | [`src/local-browser-tool.ts`](./src/local-browser-tool.ts) / [`src/browser-command.ts`](./src/browser-command.ts) | 零额外依赖本机办公网 CDP Browser Use 引擎（持久化 `~/.dsh/qoder-browser-profile` 无头/有头无缝切换 + 外部 CDP 附着、`@e1` 交互快照、视觉截图回传、`tools/pre-execute` 域名审批与元数据/Cookie 防泄漏围栏）及 `/browser` 命令 |
+| [`src/local-cua.ts`](./src/local-cua.ts) | DSH 原生 `@deepseek-ai/dsh-cua` Computer Use 桥接层：系统权限（辅助功能/屏幕录制）与视觉模型探针、云工作区 `computer-use:dsh-cua` API 参考与安全规范热注入、取消/异常按住键鼠自动释放及 `/cua` 斜杠命令 |
 | [`src/bin.ts`](./src/bin.ts) | `qoder-harness` 运维 CLI（`up`、`status`、`down`、`web`、`install`、`doctor`） |
 | [`locale/zh.json`](./locale/zh.json) / [`locale/en.json`](./locale/en.json) | DSH 插件管理器 `meta.title` / `meta.description` 多语言元数据清单 |
 | [`tests/*.test.ts`](./tests) | 11 个单元与真实 Cordis + `dsh --dump-config` + Agentic Storage 多会话并发同步 + Python 3 端云归档往返集成测试套件（178 项离线确定性用例） |
@@ -311,7 +313,7 @@ node ./lib/bin.js status --profile qoder-web --port 3180
 
 | 现象 / 报错信息 | 根因定位 | 处理方式 |
 | --- | --- | --- |
-| 安装提示 `与 DSH 0.2.x 不兼容（要求 engines.dsh >=0.3.0-rc.1 <=0.3.0-rc.4）` | 本机 `dsh` 版本过旧，或安装了超出已验证范围的预览版 | 执行 `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` 升级后重启 `dsh` |
+| 安装提示 `与 DSH 0.2.x 不兼容`（要求满足 `engines.dsh`） | 本机 `dsh` 版本过旧，或安装了超出已验证范围的预览版 | 执行 `npm install -g @deepseek-ai/dsh@0.4.0-rc.1` 升级（确保 CLI 与桌面端同为 `0.4.x`）后重启 `dsh` |
 | `Qoder Cloud Agents 401 api_error: invalid pt-token` 或提示缺少 PAT | `~/.dsh/.env` 未配置有效令牌、令牌过期，或令牌与 `QODER_CLOUD_AGENTS_BASE_URL` 网关环境不匹配 | 在 [Qoder 控制台](https://qoder.com) 重新签发 PAT 更新至 `~/.dsh/.env`，并**重启后台 `dsh` 进程** |
 | 修改了 `~/.dsh/.env` 或升级插件后界面行为未更新 | 仅刷新了浏览器，后台 `dsh` 进程仍在内存中运行旧配置 | 重启 `dsh web` 进程，或执行 `npx qoder-harness up --port 3080` 平滑重启 |
 | 启动或选模时报 `'qoder-cloud-agents'` provider 冲突 | 同一 Profile 同时启用了本插件与 `@qoder-ai/dsh-qoder-cloud-agents` | 在「设置 → 插件」中停用其中一个，或用 `--profile qoder-web --port 3180` 分离运行 |

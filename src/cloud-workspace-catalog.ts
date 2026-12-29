@@ -90,16 +90,56 @@ export type {
 /** Per-file UTF-8 byte cap for browser-based zero-sandbox online viewing and editing (2 MiB). */
 export const MAX_CLOUD_WORKSPACE_ONLINE_EDIT_BYTES = 2 * 1024 * 1024
 
-/** Minimal structural view of DSH's host `ctx.workspaceRegistry` service. */
+/**
+ * Minimal structural view of DSH's host `ctx.workspaceRegistry` service across
+ * `0.3.0-rc.*` (storage v2: `ws.path`) and `0.4.x` (storage v3: `ws.defaultEnvironmentId` + `registry.environments`).
+ */
 export interface HostWorkspaceEntityLike {
   readonly id: string
-  readonly path: string
+  readonly path?: string
+  readonly defaultEnvironmentId?: string
   readonly title: string
 }
 
+export interface HostEnvironmentStoreLike {
+  mainDirectory?(id: string): string
+  get?(id: string): {
+    readonly resources?: ReadonlyArray<{ readonly kind?: string; readonly path?: string }>
+  } | undefined
+}
+
 export interface HostWorkspaceRegistryLike {
+  readonly environments?: HostEnvironmentStoreLike
   list(): readonly HostWorkspaceEntityLike[]
   create(path: string, title?: string): Promise<HostWorkspaceEntityLike>
+}
+
+export function resolveHostWorkspacePath(
+  registry: HostWorkspaceRegistryLike,
+  ws: HostWorkspaceEntityLike,
+): string | undefined {
+  if (typeof ws.path === 'string' && ws.path.trim().length > 0) {
+    return ws.path.trim()
+  }
+  const envId = ws.defaultEnvironmentId
+  if (typeof envId === 'string' && envId.length > 0 && registry.environments) {
+    try {
+      if (typeof registry.environments.mainDirectory === 'function') {
+        const dir = registry.environments.mainDirectory(envId)
+        if (typeof dir === 'string' && dir.trim().length > 0) return dir.trim()
+      }
+    } catch {
+      // Fall through to `environments.get` if `mainDirectory` throws `EnvironmentUnknownError`.
+    }
+    try {
+      const env = registry.environments.get?.(envId)
+      const dir = env?.resources?.[0]?.path
+      if (typeof dir === 'string' && dir.trim().length > 0) return dir.trim()
+    } catch {
+      // Ignore lookup failure.
+    }
+  }
+  return undefined
 }
 
 interface RemoteWorkspaceAnchorMetadata {
@@ -247,23 +287,25 @@ export class CloudWorkspaceCatalogManager {
     const registry = this.deps.getWorkspaceRegistry()
     if (registry) {
       for (const ws of registry.list()) {
-        let canonical = ws.path
+        const wsPath = resolveHostWorkspacePath(registry, ws)
+        if (!wsPath) continue
+        let canonical = wsPath
         try {
-          canonical = realpathSync(ws.path)
+          canonical = realpathSync(wsPath)
         } catch {
-          canonical = resolve(ws.path)
+          canonical = resolve(wsPath)
         }
-        if (boundPathSet.has(ws.path) || boundPathSet.has(canonical)) {
+        if (boundPathSet.has(wsPath) || boundPathSet.has(canonical)) {
           workspaceIds.push(String(ws.id))
-          boundPathSet.add(ws.path)
+          boundPathSet.add(wsPath)
           boundPathSet.add(canonical)
-          const existing = pathBindings[canonical] ?? pathBindings[ws.path]
+          const existing = pathBindings[canonical] ?? pathBindings[wsPath]
           if (existing) {
             const enriched = {
               workspaceKey: existing.workspaceKey,
               displayTitle: ws.title || existing.displayTitle,
             }
-            pathBindings[ws.path] = enriched
+            pathBindings[wsPath] = enriched
             pathBindings[canonical] = enriched
           }
         }
@@ -355,18 +397,20 @@ export class CloudWorkspaceCatalogManager {
     if (!registry) return map
     const localBindings = this.deps.stateStore.loadBindingsSync()
     for (const ws of registry.list()) {
+      const wsPath = resolveHostWorkspacePath(registry, ws)
+      if (!wsPath) continue
       let canonicalPath: string
       try {
-        canonicalPath = realpathSync(ws.path)
+        canonicalPath = realpathSync(wsPath)
       } catch {
-        canonicalPath = resolve(ws.path)
+        canonicalPath = resolve(wsPath)
       }
-      const binding = localBindings[canonicalPath] ?? localBindings[ws.path]
+      const binding = localBindings[canonicalPath] ?? localBindings[wsPath]
       if (!binding) continue
       if (!map.has(binding.workspaceKey)) {
         map.set(binding.workspaceKey, {
           workspaceId: String(ws.id),
-          path: ws.path,
+          path: wsPath,
           title: ws.title,
         })
       }
