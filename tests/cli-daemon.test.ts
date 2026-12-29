@@ -175,15 +175,30 @@ describe('qoder-harness CLI daemon lifecycle', () => {
     const sandbox = mkdtempSync(join(tmpdir(), 'dsh-cli-versions-'))
     tempDirs.push(sandbox)
     const { dshBin } = createMockBinaries(sandbox)
-    for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4',
-      '0.3.0-alpha.1', '0.3.0-rc.5', '0.3.0', '0.3.1', 'invalid']) {
+    for (const [version, supported] of [
+      ['0.3.0-rc.1', true],
+      ['0.3.0-rc.2', true],
+      ['0.3.0-rc.3', true],
+      ['0.3.0-rc.4', true],
+      ['0.4.0-rc.1', true],
+      ['0.4.0-rc.2', true],
+      ['0.4.0', true],
+      ['0.4.1', true],
+      ['0.3.0-alpha.1', false],
+      ['0.3.0-rc.5', false],
+      ['0.3.0', false],
+      ['0.3.1', false],
+      ['0.4.0-alpha.1', false],
+      ['0.5.0-rc.1', false],
+      ['0.5.0', false],
+      ['invalid', false],
+    ] as const) {
       const stdout = new StringBufferOutput()
       const stderr = new StringBufferOutput()
       const code = await runCli(['doctor'], {
         dshBin, stdout, stderr,
         env: { ...process.env, DSH_HOME: sandbox, MOCK_DSH_VERSION: version },
       })
-      const supported = /^0\.3\.0-rc\.[1-4]$/.test(version)
       expect(code, version).toBe(supported ? 0 : 1)
       if (supported) expect(stdout.value).toContain(`dsh CLI version: ${version}`)
       else expect(stderr.value).toContain(pkg.engines.dsh)
@@ -208,7 +223,7 @@ describe('qoder-harness CLI daemon lifecycle', () => {
       dshBin, npmBin, packageRoot: fakePkgRoot, stderr, stdout: new StringBufferOutput(),
       env: { ...process.env, DSH_HOME: home, MOCK_DSH_CALLS: calls, MOCK_DSH_VERSION: '0.2.2-rc.5' },
     })).toBe(1)
-    expect(stderr.value).toContain('>=0.3.0-rc.1 <=0.3.0-rc.4')
+    expect(stderr.value).toContain('>=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0')
     expect(stderr.value).toContain('found 0.2.2-rc.5')
     expect(readFileSync(calls, 'utf8').trim()).toBe('["--version"]')
     expect(existsSync(home)).toBe(existing)

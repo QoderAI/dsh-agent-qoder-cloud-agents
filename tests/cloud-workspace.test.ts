@@ -2494,4 +2494,70 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
     })
     expect(findByAttr(tree, 'data-cloud-skills-imported-toast', 'true')?.text).toContain('pdf')
   })
+
+  it('supports DSH 0.4.0-rc.1+ workspaceRegistry v3 entities backed by defaultEnvironmentId and environments.mainDirectory without ws.path', async () => {
+    const mirrorDir = makeTempDir('qoder-ws-v3-mirror-')
+    const stateDir = makeTempDir('qoder-ws-v3-state-')
+    const storage = new InMemoryAgenticStorage('stg_v3_pool')
+    const stateStore = new WorkspaceSyncStateStore(stateDir)
+    const envMainDirs = new Map<string, string>()
+    const v3Entities: Array<{ id: string; defaultEnvironmentId: string; title: string }> = []
+
+    const v3Registry = {
+      environments: {
+        mainDirectory(envId: string): string {
+          const dir = envMainDirs.get(envId)
+          if (!dir) throw new Error(`EnvironmentUnknownError: ${envId}`)
+          return dir
+        },
+      },
+      list: () => v3Entities,
+      async create(dirPath: string, title?: string) {
+        for (const existing of v3Entities) {
+          if (envMainDirs.get(existing.defaultEnvironmentId) === dirPath) return existing
+        }
+        const envId = `env_v3_${v3Entities.length + 1}`
+        const entity = {
+          id: `ws_v3_${v3Entities.length + 1}`,
+          defaultEnvironmentId: envId,
+          title: title || 'v3-workspace',
+        }
+        envMainDirs.set(envId, dirPath)
+        v3Entities.push(entity)
+        return entity
+      },
+    }
+
+    const catalog = new CloudWorkspaceCatalogManager({
+      resolveStorage: async () => storage,
+      getWorkspaceRegistry: () => v3Registry,
+      stateStore,
+      mirrorRootDir: mirrorDir,
+    })
+
+    const created = await catalog.openOrCreate({
+      name: 'v3-cloud-project',
+      createIfMissing: true,
+    })
+    expect(created.workspaceId).toBe('ws_v3_1')
+    expect(created.createdNew).toBe(true)
+
+    const bound = catalog.boundWorkspaces()
+    expect(bound.workspaceIds).toEqual(['ws_v3_1'])
+    expect(bound.localPaths).toContain(created.localPath)
+    expect(bound.pathBindings[created.localPath]).toMatchObject({
+      workspaceKey: 'v3-cloud-project',
+      displayTitle: 'v3-cloud-project',
+    })
+
+    const listed = await catalog.list()
+    expect(listed.items).toHaveLength(1)
+    expect(listed.items[0]).toMatchObject({
+      workspaceKey: 'v3-cloud-project',
+      mounted: true,
+      workspaceId: 'ws_v3_1',
+      localPath: created.localPath,
+    })
+    expect(catalog.resolveMountedLocalPath('v3-cloud-project')).toBe(created.localPath)
+  })
 })

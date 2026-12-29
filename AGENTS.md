@@ -17,7 +17,7 @@ npm run build                             # Compile TypeScript -> lib/
 node ./lib/bin.js doctor --require-pat    # Verify `dsh` CLI and Qoder PAT presence
 ```
 
-- **Missing or incompatible `dsh` CLI** (exit code 1). Check that `dsh --version` in `PATH` satisfies `engines.dsh` in [package.json](./package.json) (`>=0.3.0-rc.1 <=0.3.0-rc.4`). Ask before installing globally unless the user requested a global installation.
+- **Missing or incompatible `dsh` CLI** (exit code 1). Check that `dsh --version` in `PATH` satisfies `engines.dsh` in [package.json](./package.json) (`>=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0`). Ask before installing globally unless the user requested a global installation.
 - **Missing PAT** (`exit code 2`): **STOP immediately and ask the user** to add `QODER_CLOUD_AGENTS_PAT=pt-<token>` to `~/.dsh/.env` (`chmod 600 ~/.dsh/.env`).
   - Never invent placeholder tokens.
   - Never print, log, or commit secret token values from `~/.dsh/.env` or environment variables.
