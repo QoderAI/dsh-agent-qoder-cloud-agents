@@ -981,6 +981,11 @@ export class QoderCloudAgent implements Agent {
     this.send(input, 'next-step', false)
   }
 
+  wake(): void {
+    if (!this.inbox.hasPending || this.lifetimeSignal.aborted) return
+    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
+  }
+
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
     try {
       if (!options.keepInbox) this.inbox.clear()
@@ -1432,6 +1437,8 @@ export class QoderCloudAgent implements Agent {
       )
 
       let started = false
+      const attemptStartTime = Date.now()
+      let attemptEndTime = attemptStartTime
       let pendingToolIds: readonly string[] = []
       try {
         signal.throwIfAborted()
@@ -1472,6 +1479,7 @@ export class QoderCloudAgent implements Agent {
             live.push(chunk)
           }
         }
+        attemptEndTime = Math.max(attemptStartTime, Date.now())
         signal.throwIfAborted()
       } catch (error: unknown) {
         if (!started) throw error
@@ -1526,6 +1534,50 @@ export class QoderCloudAgent implements Agent {
             'assistant/attempt',
             () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
           )
+        }
+        if (!cloud) {
+          type RequestFinishDecision =
+            | { readonly kind: 'retry'; readonly beforeResend?: () => Promise<void> }
+            | undefined
+          const finishAction = await (
+            this.dispatch as unknown as {
+              waterfall(
+                event: 'agent/request-finish',
+                payload: Record<string, unknown>,
+                fallback: () => Promise<RequestFinishDecision>,
+              ): Promise<RequestFinishDecision>
+            }
+          ).waterfall(
+            'agent/request-finish',
+            {
+              turn,
+              step,
+              attemptId: live.attemptId,
+              config,
+              reason: finish,
+              ...(live.usage === undefined ? {} : { usage: live.usage }),
+              startTime: attemptStartTime,
+              endTime: attemptEndTime,
+              retryPolicy: preparedCall.retryPolicy,
+              signal,
+            },
+            () => Promise.resolve<RequestFinishDecision>(undefined),
+          )
+          signal.throwIfAborted()
+          if (finishAction?.kind === 'retry') {
+            if (!live.ended) {
+              live.settle(
+                'assistant/attempt',
+                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+              )
+            }
+            signal.throwIfAborted()
+            await finishAction.beforeResend?.()
+            signal.throwIfAborted()
+            continue
+          }
+        }
+        if (finish.kind === 'error' || finish.kind === 'aborted') {
           if (finish.kind === 'aborted') {
             if (this.phase.kind === 'running') {
               this.phase.abort.abort({ kind: 'hook', reason: 'Model request cancelled' })
