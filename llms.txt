@@ -29,3 +29,4 @@
 - [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
 - [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
 - [src/local-browser-tool.ts](./src/local-browser-tool.ts) & [src/browser-command.ts](./src/browser-command.ts): Host office-network CDP Browser Use engine (`local_browser`, persistent `~/.dsh/qoder-browser-profile` SSO profile + external CDP attach, `tools/pre-execute` guardrails) and `/browser` command.
+- [src/local-cua.ts](./src/local-cua.ts): Native DeepSeek Harness `@deepseek-ai/dsh-cua` Computer Use bridge (`cua_run_code` hybrid cloud workspace mounting, `computer-use:dsh-cua` prompt & skill preload, OS permission diagnostics, held-input cleanup, and `/cua` command).

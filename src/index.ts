@@ -116,6 +116,22 @@ import {
 } from './agent.ts'
 import { creditsProjection, type CreditsState } from './credits.ts'
 import { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
+import {
+  COMPUTER_USE_SKILL_NAME,
+  CUA_PROMPT_SECTION_NAME,
+  CUA_RAW_TOOL_NAME,
+  CUA_RUN_CODE_TOOL_NAME,
+  MAX_CLOUD_CUA_PROMPT_SUPPLEMENT_CHARS,
+  executeCuaCommand,
+  extractHostCuaPromptSupplement,
+  inspectHostComputerUseStatus,
+  isHostCuaToolName,
+  registerCuaCommand,
+  releaseHostCuaHeldInputsBestEffort,
+  resetHostCuaProgramEnvironment,
+  type CuaSystemPermissionStatus,
+  type HostComputerUseStatusSummary,
+} from './local-cua.ts'
 import { registerHandoffCommand } from './handoff-command.ts'
 import { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 import {
@@ -307,6 +323,22 @@ export {
 export { executeHandoffCommand, registerHandoffCommand } from './handoff-command.ts'
 export { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
 export { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
+export {
+  COMPUTER_USE_SKILL_NAME,
+  CUA_PROMPT_SECTION_NAME,
+  CUA_RAW_TOOL_NAME,
+  CUA_RUN_CODE_TOOL_NAME,
+  MAX_CLOUD_CUA_PROMPT_SUPPLEMENT_CHARS,
+  executeCuaCommand,
+  extractHostCuaPromptSupplement,
+  inspectHostComputerUseStatus,
+  isHostCuaToolName,
+  registerCuaCommand,
+  releaseHostCuaHeldInputsBestEffort,
+  resetHostCuaProgramEnvironment,
+  type CuaSystemPermissionStatus,
+  type HostComputerUseStatusSummary,
+} from './local-cua.ts'
 export {
   BROWSER_ALLOW_HOSTS_ENV_KEY,
   BROWSER_CDP_URL_ENV_KEY,
@@ -721,6 +753,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       registerHandoffCommand(commandCtx)
       registerWorkspaceCommand(commandCtx, this.workspaceCatalog)
       registerBrowserCommand(commandCtx, this.browserManager)
+      registerCuaCommand(commandCtx)
     })
 
     if (
