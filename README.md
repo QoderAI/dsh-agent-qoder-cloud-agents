@@ -47,7 +47,7 @@
 | **执行面位置** | **双工作区范式**：<br>① `📁 本地工作区`（默认本机直跑 + 按需一键转云端接力）<br>② `☁️ 云同步工作区`（云沙箱挂载 `/mnt/buckets/workspace` 多会话共享） | 全程 Qoder 云端托管容器（`/data/workspace`） |
 | **代码同步方式** | ① 本地工作区：直改本机目录，接力时快照上云 + SHA-256 三方回流<br>② 云同步工作区：**Agentic Storage** 免唤醒沙箱 `ETag + SHA-256` 实时双向同步 | 挂载远端 Git `origin`，改完推送新分支 |
 | **所需令牌** | **仅需 Qoder PAT**（云同步工作区与端云接力均无需 `QODER_GIT_TOKEN`） | Qoder PAT + `QODER_GIT_TOKEN` |
-| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4` | `>=0.2.0-0 <0.4.0` |
+| **DSH 宿主版本** | `>=0.3.0-rc.1 <=0.3.0-rc.4 \|\| >=0.4.0-rc.1 <0.5.0-0` | `>=0.2.0-0 <0.4.0` |
 | **最佳定位** | **主力本地 IDE 工作台 + 跨端/多会话云端持久化工作区 + 移动合盖接力** | 基于远端 Git 分支异步委派、自动推送远端分支的独立后台任务 |
 
 > **Profile 路由互斥提醒**：本插件与 `@qoder-ai/dsh-qoder-cloud-agents` 均在 `ctx.llm` 上注册 `'qoder-cloud-agents'` 模型路由，**请勿在同一个 DSH Profile（例如 `web`）中同时启用两者**。如需双开并存，请使用下文 `qoder-harness` 将本插件运行在独立的 `qoder-web` Profile 与独立端口（如 `3180`）。
@@ -81,7 +81,7 @@
 ### 1. 环境前置要求
 
 - **Node.js**：`^24.22.3 || >=26.13.1`
-- **DeepSeek Harness（`dsh`）**：`>=0.3.0-rc.1 <=0.3.0-rc.4`（可通过 `dsh --version` 查看；安装或升级指定版本：`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`）
+- **DeepSeek Harness（`dsh`）**：`>=0.3.0-rc.1 <=0.3.0-rc.4 || >=0.4.0-rc.1 <0.5.0-0`（可通过 `dsh --version` 查看；安装或升级推荐版本：`npm install -g @deepseek-ai/dsh@0.4.0-rc.1`）
 - **Qoder 个人访问令牌（PAT）**：在 [Qoder 控制台](https://qoder.com) 的 **Personal Access Tokens** 页面创建，形如 `pt-...`。
 
 ### 2. 安装插件（三种方式任选其一）
@@ -313,7 +313,7 @@ node ./lib/bin.js status --profile qoder-web --port 3180
 
 | 现象 / 报错信息 | 根因定位 | 处理方式 |
 | --- | --- | --- |
-| 安装提示 `与 DSH 0.2.x 不兼容（要求 engines.dsh >=0.3.0-rc.1 <=0.3.0-rc.4）` | 本机 `dsh` 版本过旧，或安装了超出已验证范围的预览版 | 执行 `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` 升级后重启 `dsh` |
+| 安装提示 `与 DSH 0.2.x 不兼容`（要求满足 `engines.dsh`） | 本机 `dsh` 版本过旧，或安装了超出已验证范围的预览版 | 执行 `npm install -g @deepseek-ai/dsh@0.4.0-rc.1` 升级（确保 CLI 与桌面端同为 `0.4.x`）后重启 `dsh` |
 | `Qoder Cloud Agents 401 api_error: invalid pt-token` 或提示缺少 PAT | `~/.dsh/.env` 未配置有效令牌、令牌过期，或令牌与 `QODER_CLOUD_AGENTS_BASE_URL` 网关环境不匹配 | 在 [Qoder 控制台](https://qoder.com) 重新签发 PAT 更新至 `~/.dsh/.env`，并**重启后台 `dsh` 进程** |
 | 修改了 `~/.dsh/.env` 或升级插件后界面行为未更新 | 仅刷新了浏览器，后台 `dsh` 进程仍在内存中运行旧配置 | 重启 `dsh web` 进程，或执行 `npx qoder-harness up --port 3080` 平滑重启 |
 | 启动或选模时报 `'qoder-cloud-agents'` provider 冲突 | 同一 Profile 同时启用了本插件与 `@qoder-ai/dsh-qoder-cloud-agents` | 在「设置 → 插件」中停用其中一个，或用 `--profile qoder-web --port 3180` 分离运行 |

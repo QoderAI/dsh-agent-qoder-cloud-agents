@@ -1745,7 +1745,11 @@ describe('QoderCloudAgentLoop full Cordis integration', () => {
       const row = (yaml: string) => yaml.split(/(?=^- id: )/m).find(entry => entry.startsWith(`- id: preset-${preset}\n`))
       const original = row(stock.stdout)
       expect(original).toContain('@deepseek-ai/dsh-compaction-basic')
-      expect(original).toContain(preset === 'standard' ? '@deepseek-ai/dsh-tool-workflow' : '@deepseek-ai/dsh-tool-registry-ptc')
+      expect(original).toMatch(
+        preset === 'standard'
+          ? /@deepseek-ai\/dsh-tool-(?:workflow|cordis)/
+          : /@deepseek-ai\/dsh-tool-registry-ptc/,
+      )
       expect(row(dump.stdout)).toEqual(original)
     }
     const stockChat = stock.stdout.match(/^- id: preset-chat\n(?:[ \t]+.*\n)*/m)?.[0]
