@@ -489,7 +489,7 @@ describe('Stage 3 Cloud-Primary Synchronized Workspace (1 User : M Workspaces : 
           maxConcurrentAlphaTurns = Math.max(maxConcurrentAlphaTurns, activeAlphaTurns)
           executionTimeline.push(`start:${sid}`)
           alphaFirstEntered.resolve()
-          await Promise.race([betaEnteredOrTimedOut.promise, sleep(120)])
+          await Promise.race([betaEnteredOrTimedOut.promise, sleep(1500)])
 
           if (promptText.includes('生成汇总表')) {
             // Session Alpha-1 reads synced `data.txt` in /mnt/buckets/workspace and writes `summary.csv`

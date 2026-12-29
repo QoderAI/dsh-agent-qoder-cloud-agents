@@ -106,6 +106,7 @@ export interface CreateCloudWorkspaceSessionInput {
   readonly prefix: string
   readonly storageId?: string
   readonly cloudEnvironmentId?: string
+  readonly customTools?: readonly ManagedAgentsCustomToolParams[]
   readonly onCreated?: (id: string, cloudEnvironmentId: string, storageId: string) => Promise<void>
   readonly title?: string
   readonly metadata?: Record<string, string>
@@ -115,6 +116,7 @@ export interface CreateCloudWorkspaceSessionInput {
 export interface UpdateCloudSandboxSessionAgentInput {
   readonly model?: { readonly id: string; readonly effort?: string }
   readonly systemPrompt?: string
+  readonly customTools?: readonly ManagedAgentsCustomToolParams[]
 }
 
 export interface CreateKernelSessionInput {
@@ -369,14 +371,25 @@ function checkTools(value: unknown, expected: readonly ManagedAgentsCustomToolPa
   }
 }
 
-function checkCloudSandboxTools(value: unknown): void {
+function checkCloudSandboxTools(
+  value: unknown,
+  expectedCustom: readonly ManagedAgentsCustomToolParams[] = [],
+): void {
   if (!Array.isArray(value)) throw new Error('Missing Qoder cloud sandbox tool snapshot')
   const builtins = value.filter(tool => tool.type === BUILTIN_AGENT_TOOLSET_TYPE)
   if (builtins.length !== 1 || builtins[0].default_config?.enabled === false) {
     throw new Error('The remote built-in toolset must be enabled for cloud sandbox handoff')
   }
-  if (value.some(tool => tool.type === 'custom')) {
-    throw new Error('Cloud sandbox handoff session cannot expose host-dependent custom tools')
+  const customTools = value.filter(tool => tool.type === 'custom')
+  if (expectedCustom.length === 0) {
+    if (customTools.length > 0) {
+      throw new Error('Cloud sandbox handoff session cannot expose host-dependent custom tools')
+    }
+    return
+  }
+  const customNames = new Set(customTools.map(tool => tool.name))
+  if (customTools.length !== expectedCustom.length || expectedCustom.some(tool => !customNames.has(tool.name))) {
+    throw new Error('Unexpected custom tools in Qoder hybrid cloud workspace session snapshot')
   }
 }
 
@@ -988,6 +1001,7 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
       {
         model: resolvedModel,
         systemPrompt: input.systemPrompt,
+        ...(input.customTools !== undefined ? { customTools: input.customTools } : {}),
       },
       signal,
     )
@@ -1002,11 +1016,16 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
     patch: UpdateCloudSandboxSessionAgentInput,
     signal?: AbortSignal,
   ): Promise<ManagedAgentsSession> {
+    const customTools = patch.customTools ?? []
+    if (customTools.length > 0) validateCustomTools(customTools)
     const agentPatch: ManagedAgentsSessionAgentUpdateParam = {
-      tools: [{
-        type: BUILTIN_AGENT_TOOLSET_TYPE,
-        default_config: { enabled: true, permission_policy: { type: 'always_allow' } },
-      }],
+      tools: [
+        {
+          type: BUILTIN_AGENT_TOOLSET_TYPE,
+          default_config: { enabled: true, permission_policy: { type: 'always_allow' } },
+        },
+        ...customTools,
+      ],
     }
     const resolvedModel = patch.model && await this.resolveRequestedModel(patch.model.id, patch.model.effort, signal)
     let appliedModelId = resolvedModel?.id
@@ -1050,7 +1069,7 @@ export class QoderCloudAgentsClient implements QoderCloudAgentsTransport {
       if (!recovered) throw lastError
       updated = recovered
     }
-    checkCloudSandboxTools(updated.agent?.tools)
+    checkCloudSandboxTools(updated.agent?.tools, customTools)
     const model = updated.agent?.model
     if (appliedModelId && (typeof model === 'string' ? model : model?.id) !== appliedModelId) {
       throw new Error('Qoder did not apply the requested model')

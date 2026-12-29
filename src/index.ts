@@ -115,8 +115,34 @@ import {
   type HandoffToLocalOutcome,
 } from './agent.ts'
 import { creditsProjection, type CreditsState } from './credits.ts'
+import { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
 import { registerHandoffCommand } from './handoff-command.ts'
 import { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
+import {
+  BROWSER_ALLOW_HOSTS_ENV_KEY,
+  BROWSER_CDP_URL_ENV_KEY,
+  BROWSER_EXECUTABLE_ENV_KEY,
+  BROWSER_PROFILE_DIR_ENV_KEY,
+  CdpConnection,
+  LOCAL_BROWSER_TOOL_NAME,
+  LocalBrowserManager,
+  createLocalBrowserToolDefinition,
+  defaultBrowserProfileDir,
+  detectLocalChromiumExecutable,
+  formatSnapshotMarkdown,
+  installLocalBrowserApprovalPolicy,
+  matchesHostPattern,
+  parseAllowedHostPatterns,
+  validateNavigableUrl,
+  validateSafeEvaluateExpression,
+  type InteractiveElementSnapshot,
+  type LocalBrowserManagerOptions,
+  type LocalBrowserMode,
+  type LocalBrowserStatusSummary,
+  type LocalBrowserTabInfo,
+  type PageDomSnapshot,
+  type WebSocketLike,
+} from './local-browser-tool.ts'
 import {
   HandoffTracker,
   handoffProjection,
@@ -280,6 +306,32 @@ export {
 } from './handoff-workspace.ts'
 export { executeHandoffCommand, registerHandoffCommand } from './handoff-command.ts'
 export { executeWorkspaceCommand, registerWorkspaceCommand } from './workspace-command.ts'
+export { executeBrowserCommand, registerBrowserCommand } from './browser-command.ts'
+export {
+  BROWSER_ALLOW_HOSTS_ENV_KEY,
+  BROWSER_CDP_URL_ENV_KEY,
+  BROWSER_EXECUTABLE_ENV_KEY,
+  BROWSER_PROFILE_DIR_ENV_KEY,
+  CdpConnection,
+  LOCAL_BROWSER_TOOL_NAME,
+  LocalBrowserManager,
+  createLocalBrowserToolDefinition,
+  defaultBrowserProfileDir,
+  detectLocalChromiumExecutable,
+  formatSnapshotMarkdown,
+  installLocalBrowserApprovalPolicy,
+  matchesHostPattern,
+  parseAllowedHostPatterns,
+  validateNavigableUrl,
+  validateSafeEvaluateExpression,
+  type InteractiveElementSnapshot,
+  type LocalBrowserManagerOptions,
+  type LocalBrowserMode,
+  type LocalBrowserStatusSummary,
+  type LocalBrowserTabInfo,
+  type PageDomSnapshot,
+  type WebSocketLike,
+} from './local-browser-tool.ts'
 export { QoderCloudModelCatalogAdapter } from './model-catalog.ts'
 export { projectRemoteStepStream, type StepStreamOutcome } from './event-projector.ts'
 export {
@@ -471,6 +523,11 @@ export interface RawConfig {
   vfsWriteBackBarrierMs?: number
   sandboxDirCacheTtlMs?: number
   enableWorkspaceWatch?: boolean
+  browserProfileDir?: string
+  browserExecutablePath?: string
+  browserCdpUrl?: string
+  browserAllowHosts?: string[]
+  browserManager?: LocalBrowserManager
 }
 
 function applyLauncherIdentities(
@@ -527,6 +584,11 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     vfsWriteBackBarrierMs: z.number().min(0),
     sandboxDirCacheTtlMs: z.number().min(0),
     enableWorkspaceWatch: z.boolean(),
+    browserProfileDir: z.string(),
+    browserExecutablePath: z.string(),
+    browserCdpUrl: z.string(),
+    browserAllowHosts: z.array(z.string()),
+    browserManager: z.any(),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1) as unknown as z<SessionId>,
@@ -552,6 +614,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
   private catalogAdapter!: QoderCloudModelCatalogAdapter
   readonly workspaceCoordinators: CloudWorkspaceCoordinatorRegistry
   readonly workspaceCatalog: CloudWorkspaceCatalogManager
+  readonly browserManager: LocalBrowserManager
   private workspacesRemoteService?: QoderCloudWorkspacesRemoteService
   private readonly vfsWriteBackBarrierMs?: number
   private readonly sandboxDirCacheTtlMs?: number
@@ -566,6 +629,11 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       vfsWriteBackBarrierMs?: number
       sandboxDirCacheTtlMs?: number
       enableWorkspaceWatch?: boolean
+      browserProfileDir?: string
+      browserExecutablePath?: string
+      browserCdpUrl?: string
+      browserAllowHosts?: string[]
+      browserManager?: LocalBrowserManager
     },
   ) {
     super(ctx, 'agentLoop')
@@ -576,12 +644,25 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
       vfsWriteBackBarrierMs,
       sandboxDirCacheTtlMs,
       enableWorkspaceWatch,
+      browserProfileDir,
+      browserExecutablePath,
+      browserCdpUrl,
+      browserAllowHosts,
+      browserManager,
       ...rest
     } = config
     this.injectedTransport = transport
     this.vfsWriteBackBarrierMs = vfsWriteBackBarrierMs
     this.sandboxDirCacheTtlMs = sandboxDirCacheTtlMs
     this.enableWorkspaceWatch = enableWorkspaceWatch
+    this.browserManager =
+      browserManager ??
+      new LocalBrowserManager({
+        ...(browserProfileDir ? { profileDir: browserProfileDir } : {}),
+        ...(browserExecutablePath ? { executablePath: browserExecutablePath } : {}),
+        ...(browserCdpUrl ? { cdpUrl: browserCdpUrl } : {}),
+        ...(browserAllowHosts ? { allowHosts: browserAllowHosts } : {}),
+      })
     this.workspaceCoordinators = new CloudWorkspaceCoordinatorRegistry({
       ...(workspaceSyncStateDir ? { stateDir: workspaceSyncStateDir } : {}),
     })
@@ -620,6 +701,7 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
 
     ctx.effect(() => () => {
       this.workspaceCoordinators.disposeAll()
+      void this.browserManager.close().catch(() => {})
       return ownership.dispose()
     }, 'qoderCloudAgentLoop.transactions()')
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
@@ -627,9 +709,18 @@ export class QoderCloudAgentLoop extends Service implements AgentFactory {
     this.creditsProjectionHandle = await ctx.sessionProjections.register(creditsProjection)
     this.handoffProjectionHandle = await ctx.sessionProjections.register(handoffProjection)
 
+    if (typeof (ctx.tools as { register?: unknown })?.register === 'function') {
+      ctx.effect(
+        () => ctx.tools.register(createLocalBrowserToolDefinition(ctx, this.browserManager)),
+        'qoderCloudAgentLoop.localBrowserTool()',
+      )
+      installLocalBrowserApprovalPolicy(ctx, this.browserManager)
+    }
+
     ctx.inject(['commands'], (commandCtx: Context) => {
       registerHandoffCommand(commandCtx)
       registerWorkspaceCommand(commandCtx, this.workspaceCatalog)
+      registerBrowserCommand(commandCtx, this.browserManager)
     })
 
     if (
