@@ -35,7 +35,7 @@
 - **纯云端工作区与多会话/跨端共享协作（`Qoder 云同步工作区`）**：无需先在本地建文件夹或克隆 Git 仓库，直接点击 **「☁️ 云端工作区…」** 新建纯云端工作区（或一键拉取手机 App / 另一台电脑已创建的云端工作区）；会话 A 分析数据生成的汇总表持久化在云端 `/mnt/buckets/workspace`（即使沙箱回收也不丢失），同一工作区新开会话 B 可直接读取该汇总表撰写报告，且本机右侧文件树实时双向同步。
 - **本地未提交代码的实时开发与单测闭环（`Qoder 本地工作区`）**：直接读写本机工作区尚未 `git commit` / `git push` 的代码，秒级运行本地测试与构建工具，无需配置代码仓库令牌（`QODER_GIT_TOKEN`）。
 - **本地工作区端 ⇄ 云无缝接力（合盖出门不中断，开盖合并回本机）**：在本地工作区会话中途需要合上笔记本出门或开会时，一键点击 **`☁️ 转云端继续`**（或 `/handoff cloud`），携带未提交脏改动无缝切换到 Qoder 云端 Linux 沙箱独立续跑；归来点击 **`💻 拉回本地`**（或 `/handoff local`）将增量改动通过 SHA-256 三方冲突保护落盘回本机工作区（云端工作区因天然在云端运行与同步，会自动隐藏该接力按钮）。
-- **企业内网与本地研发环境直连**：本机模式下天然复用开发者本机 VPN、内网服务、本地数据库、Docker / OrbStack 容器、内网 CLI（如 `gh`、`kubectl`）以及本地 `stdio` / 内网 HTTP MCP Server，内网凭据无需上传云端。
+- **企业内网与办公网 Browser Use 直连（持久化 SSO 登录态 + 端云混合挂载）**：内置零额外二进制体积的 **`local_browser`** 工具与 `/browser` 斜杠命令，通过 Node 原生 WebSocket CDP 驱动本机 Chrome / Edge（默认使用独立持久化 `~/.dsh/qoder-browser-profile`，支持 `/browser login` 一键弹出有头窗口扫码完成企业 SSO 登录并跨无头/有头会话持久保留 Cookie，亦支持 `QODER_CLOUD_AGENTS_BROWSER_CDP_URL` 附着外部浏览器）。不仅在 `Qoder 本地工作区` 下开箱即用，在 `Qoder 云同步工作区` 下也可一键点击 **`🌐 挂载本机浏览器`**（`/browser mount on`）开启**「云沙箱跑代码 + 本机浏览器探办公网」**混合模式；同时天然复用本机 VPN、内网数据库、容器及本地 MCP Server，内网凭据无需上传云端。
 - **人机协同重构与长周期自驱**：完整保留 DeepSeek Harness 原生的文件树联动、权限审批弹窗、`Plan` 模式（先评审方案再解锁写操作）、`/goal` 多轮验证自驱、Skills 与子智能体（`subagent`）。
 - **多模态截图排障与架构图分析**：支持在输入框直接粘贴或拖拽 `PNG / JPEG / WebP / GIF` 图片（自动识别模型 `is_vl` 视觉能力并在内联 Base64 与 Files API 间分流），本地工作区工具也可回传图片供模型核验 UI。
 - **零本机暴露的安全联网问答（`Qoder Chat` 预设）**：仅启用 Qoder 云端原生 `WebSearch` 与 `WebFetch`，完全隔离本机文件系统与终端，无需额配第三方搜索 API Key 即可进行技术调研与文档检索。
@@ -70,7 +70,7 @@
 | **文档套件、产物展示、桌面操作与插件管理** | `dsh-tool-document`（Office / PDF）、`present`、`cua`、`plugin-manager` | **✓ 100% 原生继承** | 云沙箱 Linux 工具链（产物同步回本机镜像） | **安全隔离（禁用）** | 本地工作区自动挂载宿主机工具（单会话上限 **127 个**本机工具 + 1 个禁用的内置工具集声明） |
 | **规划与多轮自驱（`Plan`、`/goal`、`AGENTS.md`、`Skills`、`Todo`、`AskUser`）** | `Standard / PTC` 原生支持 | **✓ 100% 原生继承** | **✦ 项目指令与 Skills 自动挂载热注入**<br>支持 `/goal`、`AGENTS.md`、`.agents/skills` 与 `/workspace import-skill` | 仅纯对话问答 | 云工作区自动扫描项目内 `AGENTS.md`（≤ `32 KiB`）与 `.dsh/skills` / `.agents/skills` / `.qoder/skills`（总补充 ≤ `64 KiB`）按 SHA-256 指纹热更注入 `/mnt/buckets/workspace/...`，支持合盖离线自闭环执行与一键零沙箱导入本机全局 Skills |
 | **MCP（本地 `stdio` / 企业内网）、子智能体、Team 与定时任务** | `dsh-mcp-manager`、`subagent`、`agent-team`、`schedule` | **✓ 原生继承（子代理走 `spawn`）** | 云沙箱环境执行（支持定时任务触发） | **安全隔离（禁用）** | `qoder-local` 下 `mcp__*` 自动转义为 `local__mcp__*` 直连本机 VPN 与内网服务 |
-| **联网搜索与网页抓取** | 宿主 `dsh-tool-web`（需配置搜索凭据） | **✓ 原生继承**<br>复用宿主 `dsh-tool-web` | **✦ 云端增益**<br>云沙箱原生公网访问与内置联网 | **✦ 云端增益**<br>免配 Key 启用云端 `WebSearch` + `WebFetch` | `qoder-local` 可由本机直接抓取内网可达 URL；`qoder-chat` 不传 `cwd`、不挂本地工具，并反向校验服务端工具快照防越权 |
+| **联网搜索、网页抓取与本机办公网 Browser Use** | 宿主 `dsh-tool-web`（需配置搜索凭据，无内置办公网 CDP 浏览器） | **✦ 云端增益 + 本机下探**<br>宿主 `dsh-tool-web` + **`local_browser`**（本机 Chrome/Edge CDP · 持久化 SSO） | **✦ 云端公网 + 按需混合挂载本机浏览器**<br>云沙箱原生联网 + 一键 **`🌐 挂载本机浏览器`** 下探办公网 | **✦ 云端增益**<br>免配 Key 启用云端 `WebSearch` + `WebFetch` | `local_browser` 流量 100% 从本机网卡/VPN 发出，复用 `~/.dsh/qoder-browser-profile` 企业 SSO Cookie（支持 `@e1` 交互快照与视觉截图回传）；`qoder-cloud-workspace` 开启混合挂载后同时启用 `agent_toolset_20260401 + local_browser` |
 | **多模态图片输入与工具读图** | 取决于所选原生模型视觉能力 | **⇄ 桥接替换**<br>用户发图 + 本机工具回传图片 | **⇄ 桥接替换**<br>用户发图 + 读写工作区图片文件 | **⇄ 桥接替换**<br>用户发图（粘贴 / 拖拽） | 自动识别模型 `is_vl` 能力；单次最多 **60 张 / ≤ 32 MiB**（单张 ≤ 2 MiB 且内联累计 ≤ 10 MiB 走 Base64，超阈值自动走 Qoder Files API 上传 `file_id`） |
 | **工作台 UI、安全审批、断点对账与分叉（`Fork`）** | Web / 桌面端 / 扫码远程工作台、`ui-approval`、JSONL 持久化、分叉 | **✓ 100% 原生继承 + 云端对账增强** | **✓ 原生文件树实时预览 + 过期会话自动续绑** | **✓ 原生继承** | 云端工作区文件同步落盘至本机托管镜像，DSH 右侧文件树与 Diff 面板零沙箱即时可看；远端沙箱超时归档后下一轮自动无感重建挂载同一云存储前缀 |
 
@@ -124,6 +124,10 @@ npx --package=@qoder-ai/dsh-agent-qoder-cloud-agents qoder-harness down --profil
 | `QODER_CLOUD_AGENTS_PAT` | 二选一 | — | 推荐显式变量名，形如 `pt-...` |
 | `QODER_PAT` | 二选一 | — | 兼容通用令牌变量名，未设置 `QODER_CLOUD_AGENTS_PAT` 时自动读取 |
 | `QODER_CLOUD_AGENTS_BASE_URL` | 否 | `https://api.qoder.com/api/v1/cloud` | 云端控制面地址（专有云或测试网关可按需覆盖） |
+| `QODER_CLOUD_AGENTS_BROWSER_ALLOW_HOSTS` | 否 | — | 本机 `local_browser` 免审批办公网域名白名单（逗号或空格分隔，如 `*.corp.example.com,127.0.0.1`） |
+| `QODER_CLOUD_AGENTS_BROWSER_CDP_URL` | 否 | — | 可选外部浏览器 CDP 端点（如 `http://127.0.0.1:9222`），未配置时默认托管 `~/.dsh/qoder-browser-profile` |
+| `QODER_CLOUD_AGENTS_BROWSER_EXECUTABLE_PATH` | 否 | 自动探测本机 Chrome / Edge | 显式指定本机 Chromium 内核浏览器可执行文件路径 |
+| `QODER_CLOUD_AGENTS_BROWSER_PROFILE_DIR` | 否 | `~/.dsh/qoder-browser-profile` | 本机浏览器持久化用户数据目录（跨会话保留企业 SSO 登录态，不与日常 Chrome 进程锁冲突） |
 
 写入 `~/.dsh/.env` 并设置最小文件权限：
 
@@ -167,7 +171,9 @@ chmod 600 ~/.dsh/.env
 | **弹窗输入名称 →「`新建并打开`」** | `/workspace new <名称>` | **无需预先创建本地文件夹**（支持英文或中文名称），直接在云端初始化工作区并自动注册到左侧边栏，进入 **`Qoder 云同步工作区`** 新会话 |
 | **侧边栏 `☁️` 工作区点击 `+` 新会话** | — | 在已绑定的云端工作区下新建任意多条会话时，**自动选中 `Qoder 云同步工作区` 预设并隐藏「转云端继续」**；各会话对话上下文独立，共享 `/mnt/buckets/workspace` 中的全部已保存文件 |
 | **`🔄 同步文件`**（云工作区底栏/顶栏） | `/workspace sync`（或 `push` / `pull`） | 免唤醒沙箱按 `ETag + SHA-256` 执行本机镜像 ⇄ 云端 `Agentic Storage` 三方增量同步，并追平离线云端消息；双端并发冲突自动另存为 **`*.qoder-cloud-conflict`** |
-| **`📊 状态`**（云工作区底栏/顶栏） | `/workspace status` | 查看当前工作区标识、存储池 `stg_*` 与前缀、云环境 ID、已同步文件数、`epoch` 与多会话写锁排队状态 |
+| **`📊 状态`**（云工作区底栏/顶栏） | `/workspace status` | 查看当前工作区标识、存储池 `stg_*` 与前缀、云环境 ID、本机浏览器挂载态、已同步文件数、`epoch` 与多会话写锁排队状态 |
+| **`🌐 挂载本机浏览器` ⇄ `🌐 本机浏览器: 已挂载`**（云工作区底栏/顶栏） | `/browser mount [on\|off]` · `/workspace browser [on\|off]` | 在线混合挂载：保持代码与 Shell 在云沙箱 `/mnt/buckets/workspace` 执行，同时向当前会话挂载本机 `local_browser` 工具下探办公网/SSO 页面；关闭后即恢复 0 本机依赖的纯云端合盖自治模式 |
+| **`🔑 办公网登录`**（已挂载时显示） | `/browser login [url]` | 在本机弹出有头浏览器窗口（复用 `~/.dsh/qoder-browser-profile`），扫码完成企业 SSO 登录后持久保存 Cookie，后续无头/有头调用自动复用登录态 |
 
 **同步配额与安全边界**：
 - **零工作树污染**：同步基线清单（`<key>.json`）与跨设备显式前缀绑定表（`_bindings.json`）集中存储在 `~/.dsh/storages/qoder-cloud-workspaces/`，绝不写入用户项目目录或污染 `git status`。
@@ -256,6 +262,7 @@ chmod 600 ~/.dsh/.env
 | [`src/event-projector.ts`](./src/event-projector.ts) | SSE `event_deltas` 增量对齐、云端内置工具与 `DeliverArtifacts` 产物事件投影、游标失效历史回补及 `stop_reason` 映射 |
 | [`src/remote-delivery.ts`](./src/remote-delivery.ts) / [`src/runtime-context.ts`](./src/runtime-context.ts) | 本地-云端会话绑定持久化、工具回执幂等恢复与 `inspectRemoteSessionLineage` 分叉血缘隔离 |
 | [`src/managed-content.ts`](./src/managed-content.ts) | 用户消息与工具结果中的多模态图片预算控制（内联 Base64 vs Qoder Files API 上传） |
+| [`src/local-browser-tool.ts`](./src/local-browser-tool.ts) / [`src/browser-command.ts`](./src/browser-command.ts) | 零额外依赖本机办公网 CDP Browser Use 引擎（持久化 `~/.dsh/qoder-browser-profile` 无头/有头无缝切换 + 外部 CDP 附着、`@e1` 交互快照、视觉截图回传、`tools/pre-execute` 域名审批与元数据/Cookie 防泄漏围栏）及 `/browser` 命令 |
 | [`src/bin.ts`](./src/bin.ts) | `qoder-harness` 运维 CLI（`up`、`status`、`down`、`web`、`install`、`doctor`） |
 | [`locale/zh.json`](./locale/zh.json) / [`locale/en.json`](./locale/en.json) | DSH 插件管理器 `meta.title` / `meta.description` 多语言元数据清单 |
 | [`tests/*.test.ts`](./tests) | 11 个单元与真实 Cordis + `dsh --dump-config` + Agentic Storage 多会话并发同步 + Python 3 端云归档往返集成测试套件（178 项离线确定性用例） |

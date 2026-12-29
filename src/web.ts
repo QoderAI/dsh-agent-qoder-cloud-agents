@@ -74,6 +74,7 @@ interface HandoffView {
   readonly syncEpoch?: number | null
   readonly conflictCount?: number | null
   readonly fileCount: number | null
+  readonly hostBrowserEnabled?: boolean | null
   readonly updatedAt: string | null
 }
 
@@ -2854,6 +2855,46 @@ function factory(require: BrowserRequire) {
         '📊 状态',
       )
 
+      const hostBrowserMounted = handoff?.hostBrowserEnabled === true
+      const hostBrowserBtn = h(
+        'button',
+        {
+          type: 'button',
+          'data-workspace-action': 'host-browser',
+          'data-host-browser-mounted': hostBrowserMounted ? 'true' : 'false',
+          disabled: busy,
+          title: hostBrowserMounted
+            ? '本机办公网浏览器已挂载（云沙箱推理可直接回调本机 Chrome/Edge 下探内网与 SSO 页面）；点击卸载恢复纯云端合盖自治（/browser mount off）'
+            : '在线混合挂载本机浏览器：代码仍在云沙箱 /mnt/buckets/workspace 执行，同时允许云端推理调用本机 Chrome/Edge 下探办公网与企业 SSO（/browser mount on）',
+          onClick: () => dispatchLine(hostBrowserMounted ? '/browser mount off' : '/browser mount on'),
+          style: hostBrowserMounted
+            ? {
+                ...baseButtonStyle,
+                borderColor: 'rgba(2, 132, 199, 0.48)',
+                background: 'rgba(2, 132, 199, 0.12)',
+                color: '#0369A1',
+                fontWeight: 600,
+              }
+            : baseButtonStyle,
+        },
+        hostBrowserMounted ? '🌐 本机浏览器: 已挂载' : '🌐 挂载本机浏览器',
+      )
+
+      const ssoLoginBtn = hostBrowserMounted
+        ? h(
+            'button',
+            {
+              type: 'button',
+              'data-workspace-action': 'browser-login',
+              disabled: busy,
+              title: '在本机弹出有头浏览器窗口（~/.dsh/qoder-browser-profile），扫码完成企业 SSO 登录并持久保存（/browser login）',
+              onClick: () => dispatchLine('/browser login'),
+              style: baseButtonStyle,
+            },
+            '🔑 办公网登录',
+          )
+        : null
+
       return h(
         'span',
         {
@@ -2864,6 +2905,8 @@ function factory(require: BrowserRequire) {
         filesBtn,
         syncBtn,
         statusBtn,
+        hostBrowserBtn,
+        ssoLoginBtn,
         filesPortal,
       )
     }

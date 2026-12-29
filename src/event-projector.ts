@@ -43,6 +43,8 @@ export interface ProjectStepStreamOptions {
   readonly syncedAgentFingerprint: string
   /** True when projecting a `cloud` sandbox handoff session whose built-in tools execute remotely. */
   readonly cloudSandbox?: boolean
+  /** True when a `cloud-workspace` session mounts hybrid host custom tools (such as `local_browser`). */
+  readonly allowHostCustomTools?: boolean
   readonly signal: AbortSignal
   readonly onChunk: (chunk: StreamChunk) => void
   /** Cumulative session Credits. Each snapshot replaces the previous value for that remoteSessionId. */
@@ -401,7 +403,55 @@ export async function projectRemoteStepStream(
         // A failed history lookup must leave the idle event available for another attempt.
         if (event.type === 'session.status_idle' && event.stop_reason?.type === 'requires_action') {
           if (options.cloudSandbox) {
-            const confirmEvents = (event.stop_reason.event_ids ?? []).map(toolEventId =>
+            const requestedIds = event.stop_reason.event_ids ?? []
+            if (options.allowHostCustomTools) {
+              if (
+                options.client.listSessionEvents &&
+                requestedIds.some(id => !settled.has(id) && !calls.has(id) && !cloudBuiltInToolIds.has(id))
+              ) {
+                const history = options.client.listSessionEvents(options.remoteSessionId, undefined, options.signal, [
+                  'agent.custom_tool_use',
+                  'user.custom_tool_result',
+                ])
+                for await (const raw of history) {
+                  options.signal.throwIfAborted()
+                  const histEv = raw as unknown as RawEventShape
+                  if (requestedIds.includes(histEv.custom_tool_use_id ?? histEv.id ?? '')) {
+                    rememberTool(histEv)
+                  }
+                }
+              }
+              const customIds = requestedIds.filter(id => calls.has(id) || settled.has(id))
+              const builtInConfirmEvents = requestedIds
+                .filter(id => !calls.has(id) && !settled.has(id))
+                .map(
+                  toolEventId =>
+                    ({
+                      type: 'user.tool_confirmation',
+                      tool_use_id: toolEventId,
+                      result: 'allow',
+                    }) as unknown as Parameters<QoderCloudAgentsTransport['sendEvents']>[1][number],
+                )
+              if (builtInConfirmEvents.length > 0) {
+                await options.client.sendEvents(options.remoteSessionId, builtInConfirmEvents, options.signal)
+              }
+              if (customIds.length > 0) {
+                const reason = await projectPendingTools(customIds)
+                if (reason?.kind === 'error') return emitFinish(reason)
+                if (event.id) {
+                  seenBufferedEventIds.add(event.id)
+                  lastEventId = event.id
+                }
+                if (reason) return emitFinish(reason)
+                continue
+              }
+              if (event.id) {
+                seenBufferedEventIds.add(event.id)
+                lastEventId = event.id
+              }
+              continue
+            }
+            const confirmEvents = requestedIds.map(toolEventId =>
               cloudBuiltInToolIds.has(toolEventId) || !calls.has(toolEventId)
                 ? ({ type: 'user.tool_confirmation', tool_use_id: toolEventId, result: 'allow' } as unknown as Parameters<QoderCloudAgentsTransport['sendEvents']>[1][number])
                 : ({

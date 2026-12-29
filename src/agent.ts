@@ -78,6 +78,7 @@ import {
 } from './cloud-workspace-skills.ts'
 import { recordCredits } from './credits.ts'
 import { HandoffTracker, type HandoffExecutionMode, type HandoffStateRecord } from './handoff-state.ts'
+import { LOCAL_BROWSER_TOOL_NAME } from './local-browser-tool.ts'
 import { isCloudWorkspacePreset } from './preset-routing.ts'
 import {
   CLOUD_BUNDLE_MOUNT_PATH,
@@ -217,6 +218,7 @@ export interface CloudWorkspaceStatusView {
   readonly attachedSessionCount: number
   readonly activeLeaseSessionId?: string
   readonly queuedTurnCount: number
+  readonly hostBrowserEnabled?: boolean
   readonly instructionFiles?: readonly string[]
   readonly workspaceSkills?: readonly string[]
 }
@@ -224,6 +226,7 @@ export interface CloudWorkspaceStatusView {
 export function buildCloudWorkspaceSystemPrompt(
   identity: CloudWorkspaceIdentity,
   discovered?: DiscoveredCloudWorkspaceContext,
+  options?: { readonly hostBrowserEnabled?: boolean },
 ): string {
   const base = [
     `You are a coding agent powered by Qoder Cloud Agents operating inside a persistent, synchronized Cloud Workspace ("${identity.workspaceName}", key "${identity.workspaceKey}").`,
@@ -232,6 +235,11 @@ export function buildCloudWorkspaceSystemPrompt(
     `2. Multiple sessions in this workspace share \`${CLOUD_WORKSPACE_MOUNT_DIR}\`, and all changes inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\` automatically synchronize bidirectionally with the user's local project directory${identity.canonicalCwd ? ` (\`${identity.canonicalCwd}\`)` : ''}.`,
     `3. Execute EVERY file read, creation, edit, search, git operation, build, and test inside \`${CLOUD_WORKSPACE_MOUNT_DIR}\` (always \`cd ${CLOUD_WORKSPACE_MOUNT_DIR}\` in Bash commands and pass paths under \`${CLOUD_WORKSPACE_MOUNT_DIR}/...\` to file tools). NEVER write project files to ephemeral container paths such as \`/workspace\` or \`/tmp\` unless explicitly creating disposable scratch files.`,
     `4. FAIL-CLOSED MOUNT CHECK: Before writing any file, confirm \`${CLOUD_WORKSPACE_MOUNT_DIR}\` exists and is accessible. If \`${CLOUD_WORKSPACE_MOUNT_DIR}\` is missing or unmounted, STOP immediately and report a workspace mount failure rather than writing to temporary container storage.`,
+    ...(options?.hostBrowserEnabled
+      ? [
+          `5. HYBRID HOST OFFICE-NETWORK BROWSER MOUNTED (\`${LOCAL_BROWSER_TOOL_NAME}\`): While your code & shell tools run inside this cloud sandbox at \`${CLOUD_WORKSPACE_MOUNT_DIR}\`, the user's local host browser is actively mounted via \`${LOCAL_BROWSER_TOOL_NAME}\`. Use \`${LOCAL_BROWSER_TOOL_NAME}\` whenever you need to inspect or interact with corporate intranet / VPN / SSO-protected pages, \`localhost\`/\`127.0.0.1\` services on the user's machine, or authenticated internal dashboards unreachable from public cloud.`,
+        ]
+      : []),
   ].join('\n')
   const supplement = discovered?.promptSupplement?.trim()
   return supplement ? `${base}\n\n${supplement}` : base
@@ -338,6 +346,49 @@ export class QoderCloudAgent implements Agent {
     return Boolean(this.deps.workspaceCoordinators?.hasExplicitCloudBinding(this.session.header.cwd))
   }
 
+  /** Whether this session is currently operating as a Stage 3 Cloud Synchronized Workspace. */
+  get isCloudWorkspaceSession(): boolean {
+    return (
+      isCloudWorkspacePreset(this.model.preset) ||
+      this.handoff.mode === 'cloud-workspace' ||
+      (this.isBoundCloudWorkspace && this.model.preset !== 'qoder-cloud')
+    )
+  }
+
+  /** Whether hybrid host office-network browser mounting (`local_browser`) is enabled on this session. */
+  get hostBrowserEnabled(): boolean {
+    return this.handoff.hostBrowserEnabled
+  }
+
+  /** Enable or disable hybrid host office-network browser mounting (`local_browser`) on this session. */
+  async setHostBrowserEnabled(enabled: boolean): Promise<HandoffStateRecord> {
+    this.syncedAgentFingerprint = undefined
+    const existing = this.handoff.state
+    if (existing) {
+      const { localSessionId: _localId, updatedAt: _updatedAt, ...rest } = existing
+      return this.handoff.save({
+        ...rest,
+        hostBrowserEnabled: enabled,
+      })
+    }
+    const identity = this.deps.workspaceCoordinators
+      ? this.deps.workspaceCoordinators.resolveIdentity(this.session.header.cwd)
+      : deriveCloudWorkspaceIdentity(this.session.header.cwd)
+    const mode: HandoffExecutionMode = this.isCloudWorkspaceSession ? 'cloud-workspace' : 'local'
+    return this.handoff.save({
+      mode,
+      ...(mode === 'cloud-workspace'
+        ? {
+            cloudWorkspaceDir: CLOUD_WORKSPACE_MOUNT_DIR,
+            workspaceName: identity.workspaceName,
+            workspaceKey: identity.workspaceKey,
+            storagePrefix: identity.storagePrefix,
+          }
+        : {}),
+      hostBrowserEnabled: enabled,
+    })
+  }
+
   private ensureWorkspaceCoordinator(): CloudWorkspaceCoordinator {
     if (this.workspaceCoordinator !== undefined) return this.workspaceCoordinator
     const registry = this.deps.workspaceCoordinators ?? new CloudWorkspaceCoordinatorRegistry()
@@ -392,6 +443,7 @@ export class QoderCloudAgent implements Agent {
       attachedSessionCount: coord?.attachedSessionCount ?? (isCloudWorkspacePreset(this.model.preset) ? 1 : 0),
       activeLeaseSessionId: coord?.activeLeaseSessionId,
       queuedTurnCount: coord?.queuedTurnCount ?? 0,
+      hostBrowserEnabled: this.handoff.hostBrowserEnabled,
       ...(this.lastDiscoveredWorkspaceContext
         ? {
             instructionFiles: this.lastDiscoveredWorkspaceContext.instructionFiles.map(f => f.relPath),
@@ -429,6 +481,7 @@ export class QoderCloudAgent implements Agent {
         syncEpoch: sync.epoch,
         conflictCount: sync.conflicts.length + sync.unresolvedConflicts.length,
         fileCount: sync.totalTrackedFiles,
+        ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
         ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
       })
     }
@@ -442,7 +495,7 @@ export class QoderCloudAgent implements Agent {
       this.lastEventId = this.handoff.state.lastEventId
       this.syncedAgentFingerprint = undefined
       this.pendingToolResultsToFlush =
-        this.handoff.isCloudMode || this.handoff.isCloudWorkspaceMode
+        this.handoff.isCloudMode || (this.handoff.isCloudWorkspaceMode && !this.handoff.hostBrowserEnabled)
           ? []
           : this.delivery.recover(this.remoteSessionId)
       return
@@ -1001,7 +1054,30 @@ export class QoderCloudAgent implements Agent {
       this.assertTurnPreset()
     }
     const claimed = this.pendingToolResultsToFlush.length ? [] : this.inbox.claim(target, position.turn)
-    const toolStep = ToolStep.capture(webOnly ? { getAll: () => [] } : this.loopCtx.tools, this)
+    const cloudWorkspace =
+      cloud &&
+      !webOnly &&
+      (isCloudWorkspacePreset(this.phase.preset) ||
+        (this.isBoundCloudWorkspace && this.phase.preset !== 'qoder-cloud'))
+    const stepToolsSource = (() => {
+      if (webOnly) return { getAll: () => [] }
+      if (!cloud) {
+        return {
+          getAll: (scope?: Agent) =>
+            this.loopCtx.tools.getAll(scope).filter(def => def.name !== LOCAL_BROWSER_TOOL_NAME),
+        }
+      }
+      if (cloudWorkspace) {
+        if (!this.handoff.hostBrowserEnabled) return { getAll: () => [] }
+        return {
+          getAll: (scope?: Agent) =>
+            this.loopCtx.tools.getAll(scope).filter(def => def.name === LOCAL_BROWSER_TOOL_NAME),
+        }
+      }
+      if (this.handoff.isCloudMode) return { getAll: () => [] }
+      return this.loopCtx.tools
+    })()
+    const toolStep = ToolStep.capture(stepToolsSource, this)
     const assembly = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this, signal),
       modelSelection: selection,
@@ -1168,6 +1244,7 @@ export class QoderCloudAgent implements Agent {
           syncEpoch: leased.postSync.epoch,
           conflictCount: leased.postSync.conflicts.length + leased.postSync.unresolvedConflicts.length,
           fileCount: leased.postSync.totalTrackedFiles,
+          ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
           ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
         })
       }
@@ -1214,8 +1291,15 @@ export class QoderCloudAgent implements Agent {
     signal: AbortSignal,
   ): Promise<StepEndReason | null> {
     const { assembly, webOnly } = decision
+    const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
     // A plugin may contribute schemas directly, outside the DSH tool registry.
-    const tools = webOnly || cloudSandbox ? [] : assembly.tools
+    const tools = webOnly
+      ? []
+      : cloudSandbox
+        ? allowHostBrowserInCloud
+          ? assembly.tools.filter(tool => tool.name === LOCAL_BROWSER_TOOL_NAME)
+          : []
+        : assembly.tools
     let firstAttempt = true
 
     while (true) {
@@ -1301,6 +1385,7 @@ export class QoderCloudAgent implements Agent {
             settledToolEventIds: [...this.delivery.confirmed],
             syncedAgentFingerprint: this.syncedAgentFingerprint ?? 'cloud-sandbox',
             cloudSandbox,
+            allowHostCustomTools: allowHostBrowserInCloud,
             signal,
             onChunk: chunk => { live.push(chunk) },
             onTotalCredits: (total, remoteId) => recordCredits(this.session, total, remoteId),
@@ -1512,7 +1597,8 @@ export class QoderCloudAgent implements Agent {
     },
   ) {
     const { config } = prepared
-    const customTools = cloudSandbox ? [] : toCustomTools(tools)
+    const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
+    const customTools = cloudSandbox && !allowHostBrowserInCloud ? [] : toCustomTools(tools)
     const client = await this.deps.resolveClient(signal)
     let cloudWorkspacePrompt: string | undefined
     if (cloudWorkspaceCtx) {
@@ -1533,13 +1619,15 @@ export class QoderCloudAgent implements Agent {
         ).catch(() => undefined)
       }
       this.lastDiscoveredWorkspaceContext = discovered
-      cloudWorkspacePrompt = buildCloudWorkspaceSystemPrompt(identity, discovered)
+      cloudWorkspacePrompt = buildCloudWorkspaceSystemPrompt(identity, discovered, {
+        hostBrowserEnabled: allowHostBrowserInCloud,
+      })
     }
     const promptHash = cloudWorkspacePrompt
       ? sha256Hex(new TextEncoder().encode(cloudWorkspacePrompt)).slice(0, 16)
       : ''
     const fingerprint = cloudWorkspaceCtx
-      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}:${promptHash}`
+      ? `cloud-workspace:${cloudWorkspaceCtx.binding.identity.workspaceKey}:${config.model}:${config.reasoningEffort ?? ''}:${promptHash}:hb=${allowHostBrowserInCloud ? 1 : 0}`
       : cloudSandbox
         ? `cloud-sandbox:${config.model}:${config.reasoningEffort ?? ''}`
         : fingerprintSessionAgentState({
@@ -1551,7 +1639,7 @@ export class QoderCloudAgent implements Agent {
           })
     const newContent = () => new ManagedContent(this.ctx, client, signal, {
       vision: prepared.inputModalities?.includes('image') === true,
-      workspace: !webOnly && !cloudSandbox,
+      workspace: (!webOnly && !cloudSandbox) || allowHostBrowserInCloud,
       checkPreset: () => this.assertTurnPreset(),
     })
     const subscription = await this.dispatchToRemoteSession(
@@ -1617,6 +1705,7 @@ export class QoderCloudAgent implements Agent {
         this.remoteSessionId = undefined
         this.lastEventId = undefined
         this.syncedAgentFingerprint = undefined
+        this.pendingToolResultsToFlush = []
         this.workspaceCoordinator?.resetSessionMountState(String(this.id))
       }
     }
@@ -1646,6 +1735,7 @@ export class QoderCloudAgent implements Agent {
             model: model.id,
             reasoningEffort: model.effort,
             systemPrompt: wsPrompt,
+            customTools,
             workspaceKey: binding.identity.workspaceKey,
             environmentName: binding.identity.environmentName,
             prefix: binding.identity.storagePrefix,
@@ -1658,6 +1748,7 @@ export class QoderCloudAgent implements Agent {
             },
             onCreated: async (id, envId, stgId) => {
               this.remoteSessionId = id
+              await this.delivery.bind(id)
               await this.handoff.save({
                 mode: 'cloud-workspace',
                 remoteSessionId: id,
@@ -1670,6 +1761,7 @@ export class QoderCloudAgent implements Agent {
                 syncEpoch: preSync.epoch,
                 conflictCount: preSync.conflicts.length + preSync.unresolvedConflicts.length,
                 fileCount: preSync.totalTrackedFiles,
+                ...(this.handoff.hostBrowserEnabled ? { hostBrowserEnabled: true } : {}),
                 ...(priorTranscript
                   ? {
                       pendingBootstrapPrompt: [
@@ -1687,11 +1779,12 @@ export class QoderCloudAgent implements Agent {
           signal,
         )
         this.remoteSessionId = created.id
+        if (this.delivery.binding !== created.id) await this.delivery.bind(created.id)
         this.syncedAgentFingerprint = desiredFingerprint
       } else if (this.syncedAgentFingerprint !== desiredFingerprint && client.updateCloudSandboxSessionAgent) {
         await client.updateCloudSandboxSessionAgent(
           this.remoteSessionId,
-          { model, systemPrompt: wsPrompt },
+          { model, systemPrompt: wsPrompt, customTools },
           signal,
         )
         this.syncedAgentFingerprint = desiredFingerprint
@@ -1754,7 +1847,8 @@ export class QoderCloudAgent implements Agent {
 
     this.boundClient = client
     const id = this.remoteSessionId
-    const results = cloudSandbox ? [] : this.pendingToolResultsToFlush
+    const allowHostBrowserInCloud = Boolean(cloudWorkspaceCtx && this.handoff.hostBrowserEnabled)
+    const results = cloudSandbox && !allowHostBrowserInCloud ? [] : this.pendingToolResultsToFlush
     this.assertTurnPreset()
     let outbound: ManagedAgentsEventParamsUnion[]
     let clearHandoffPreamble = false

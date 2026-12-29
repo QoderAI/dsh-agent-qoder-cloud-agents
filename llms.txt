@@ -1,6 +1,6 @@
 # dsh-agent-qoder-cloud-agents
 
-> Decoupled Qoder Cloud Agents kernel driver (`AgentFactory`) and declarative bundle overlay (`cordis.patch.yml`) for DeepSeek Harness (`dsh`), combining `0 ms` `self_hosted` local tool execution + Local <-> Cloud Handoff (`qoder-local`), multi-session Agentic Storage synchronized cloud workspaces (`qoder-cloud-workspace`, `/mnt/buckets/workspace`), and zero-host-exposure web research (`qoder-chat`).
+> Decoupled Qoder Cloud Agents kernel driver (`AgentFactory`) and declarative bundle overlay (`cordis.patch.yml`) for DeepSeek Harness (`dsh`), combining `0 ms` `self_hosted` local tool & host office-network Browser Use execution + Local <-> Cloud Handoff (`qoder-local`), multi-session Agentic Storage synchronized cloud workspaces with optional hybrid host browser mounting (`qoder-cloud-workspace`, `/mnt/buckets/workspace`), and zero-host-exposure web research (`qoder-chat`).
 
 ## Autonomous Agent Bootstrap (Clone -> Modify -> Verify -> Install -> Start)
 
@@ -28,3 +28,4 @@
 - [src/client.ts](./src/client.ts): Qoder Cloud Agents control-plane client (`self_hosted` environment, session create/update/stream/cancel).
 - [src/tools-bridge.ts](./src/tools-bridge.ts): Tool JSON Schema normalizer, `local__*` reserved tool-name codec, and SHA-256 hot-update fingerprint.
 - [src/event-projector.ts](./src/event-projector.ts): `event_deltas` streaming deduplication and inbound `custom_tool_use` decoding.
+- [src/local-browser-tool.ts](./src/local-browser-tool.ts) & [src/browser-command.ts](./src/browser-command.ts): Host office-network CDP Browser Use engine (`local_browser`, persistent `~/.dsh/qoder-browser-profile` SSO profile + external CDP attach, `tools/pre-execute` guardrails) and `/browser` command.

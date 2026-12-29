@@ -34,6 +34,7 @@ export const handoffRecordSchema = z.object({
   fileCount: z.number().int().nonnegative().optional(),
   baselineHashes: z.record(z.string(), z.string()).optional(),
   lastEventId: z.string().min(1).optional(),
+  hostBrowserEnabled: z.boolean().optional(),
   pendingBootstrapPrompt: z.string().optional(),
   pendingContextBridge: z.string().optional(),
   updatedAt: z.string().min(1),
@@ -52,6 +53,7 @@ export const handoffViewSchema = z.object({
   syncEpoch: z.number().int().nonnegative().nullable(),
   conflictCount: z.number().int().nonnegative().nullable(),
   fileCount: z.number().int().nonnegative().nullable(),
+  hostBrowserEnabled: z.boolean().default(false),
   updatedAt: z.string().nullable(),
 })
 
@@ -68,6 +70,7 @@ const DEFAULT_VIEW: HandoffProjectionView = Object.freeze({
   syncEpoch: null,
   conflictCount: null,
   fileCount: null,
+  hostBrowserEnabled: false,
   updatedAt: null,
 })
 
@@ -96,6 +99,7 @@ function toView(record: HandoffStateRecord | null): HandoffProjectionView {
     syncEpoch: record.syncEpoch ?? null,
     conflictCount: record.conflictCount ?? null,
     fileCount: record.fileCount ?? null,
+    hostBrowserEnabled: record.hostBrowserEnabled === true,
     updatedAt: record.updatedAt,
   }
 }
@@ -157,6 +161,10 @@ export class HandoffTracker {
 
   get isCloudWorkspaceMode(): boolean {
     return this.mode === 'cloud-workspace' && typeof this.current?.remoteSessionId === 'string'
+  }
+
+  get hostBrowserEnabled(): boolean {
+    return this.current?.hostBrowserEnabled === true
   }
 
   async save(next: Omit<HandoffStateRecord, 'localSessionId' | 'updatedAt'> & { updatedAt?: string }): Promise<HandoffStateRecord> {
